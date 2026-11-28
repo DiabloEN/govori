@@ -1,18 +1,25 @@
-# ГОВОРИ!
+# <img src="Govori-logo.svg" alt="" width="48" height="48" valign="middle"> ГОВОРИ!
 
 ГОВОРИ! расшифровывает аудио и видео на Windows x64. Перетащите файлы в окно, выберите движок и нажмите **Распознать**. На вкладке **Готовые** можно открыть, скопировать, сохранить или удалить TXT.
+
 ## Скачать и запустить
 
-Распакуйте `Govori-Windows-x64.zip` из раздела Releases и откройте `Govori.exe`. Папка `runtime` из архива должна быть рядом с EXE. Архив содержит среду для запуска интерфейса и обработки аудио. Для режима GPU дополнительно нужны драйвер NVIDIA, CUDA 12, cuDNN 9 для CUDA 12 и модель Whisper.
+[![Скачать ГОВОРИ! для Windows](assets/download-windows.svg)](https://github.com/DiabloEN/govori/releases/latest/download/Govori-Setup.exe)
+
+Откройте `Govori-Setup.exe`, нажмите **Установить**, затем **Завершить**, чтобы запустить приложение. Среда запуска входит в установщик. Программа устанавливается в `%LOCALAPPDATA%\Programs\Govori` и появляется в меню «Пуск».
+
+Для запуска из своей папки скачайте [переносимый ZIP](https://github.com/DiabloEN/govori/releases/latest/download/Govori-Windows-x64.zip), распакуйте его целиком и откройте `Govori.exe`.
 
 Если импорт движка на новой системе сообщает об отсутствующей системной DLL, установите [Microsoft Visual C++ Redistributable x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
 
 ## Два режима
 
-- **OpenAI API.** Нажмите **Ключ API** и вставьте ключ проекта с доступом к списку моделей и аудиотранскрипциям. Программа показывает поддерживаемые доступные модели и приблизительную стоимость каждого готового задания. Аудио отправляется в OpenAI по частям.
-- **NVIDIA GPU.** Программа спрашивает драйвер о доступных устройствах и их Compute Capability, загружает нужные DLL и проверяет режимы вычислений CTranslate2. Имя карты появляется в переключателе. Кнопка **Настроить GPU** показывает, что отсутствует, и открывает страницы установки NVIDIA. После установки нажмите **Проверить снова**. Модель Whisper загружается после подтверждения при первом запуске и затем используется локально.
+- **OpenAI API** работает с видеокартой любого производителя и на компьютерах со встроенной графикой. Нажмите **Ключ API** и вставьте ключ проекта с доступом к списку моделей и аудиотранскрипциям. Программа показывает доступные модели и приблизительную стоимость задания. Аудио отправляется в OpenAI по частям.
+- **NVIDIA GPU** обрабатывает запись на вашем компьютере. Кнопка **Настроить GPU** покажет состояние драйвера и библиотек. Если их не хватает, установите [драйвер NVIDIA](https://www.nvidia.com/en-us/drivers/), [CUDA Toolkit 12.9](https://developer.nvidia.com/cuda-12-9-1-download-archive) и [cuDNN 9 для CUDA 12](https://docs.nvidia.com/cudnn/latest/installation/backend/windows/), затем нажмите **Проверить снова**.
 
-Если NVIDIA-библиотеки уже установлены в стандартную папку или доступны через `PATH`, приложение подхватит их само. Можно также положить DLL в `cuda-libs` рядом с EXE, в `%LOCALAPPDATA%\Govori\cuda-libs` или указать каталог переменной `GOVORI_CUDA_DIR`. Официальные материалы NVIDIA: [CUDA Toolkit 12.9](https://developer.nvidia.com/cuda-12-9-1-download-archive), [cuDNN на Windows](https://docs.nvidia.com/deeplearning/cudnn/installation/latest/windows.html), [Compute Capability видеокарт](https://developer.nvidia.com/cuda/gpus).
+Первое нажатие **Распознать** в режиме NVIDIA GPU скачает подходящую модель Whisper и сразу начнёт распознавание. Окно показывает процент и объём загрузки. Для следующих запусков модель берётся из `%LOCALAPPDATA%\Govori\models`. Источники моделей [Whisper large-v3](https://huggingface.co/Systran/faster-whisper-large-v3) и [Whisper small](https://huggingface.co/Systran/faster-whisper-small).
+
+Программа ищет библиотеки NVIDIA в стандартных папках и в `PATH`. Можно также положить DLL в `cuda-libs` рядом с EXE, в `%LOCALAPPDATA%\Govori\cuda-libs` или указать каталог переменной `GOVORI_CUDA_DIR`. [Compute Capability видеокарт NVIDIA](https://developer.nvidia.com/cuda/gpus)
 
 ## Данные
 
@@ -28,6 +35,8 @@ python -m venv .venv
 .\build.ps1
 ```
 
-Для сборки переносимого ZIP выполните `.\package-win.ps1`. Скрипт скачивает официальный встраиваемый Python, проверяет его SHA‑256 и устанавливает бинарные зависимости из PyPI в папку сборки. Можно передать `-Python` с путём к установленному Python 3.14 x64. CUDA, cuDNN и веса Whisper устанавливаются отдельно.
+Для сборки переносимого ZIP выполните `.\package-win.ps1`. Скрипт скачивает официальный встраиваемый Python, проверяет его SHA‑256 и устанавливает бинарные зависимости из PyPI в папку сборки. Можно передать `-Python` с путём к установленному Python 3.14 x64.
+
+Чтобы собрать EXE-установщик, установите [Inno Setup](https://jrsoftware.org/inno-setup/downloads) и выполните `.\build-installer.ps1 -Compiler "путь\к\ISCC.exe"` после сборки ZIP. Скрипт возьмёт файлы из `dist\portable` и создаст `dist\Govori-Setup.exe`.
 
 ГОВОРИ! распространяется по [лицензии MIT](LICENSE). У Python, сторонних библиотек и моделей свои лицензии.

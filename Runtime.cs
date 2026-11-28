@@ -67,9 +67,9 @@ namespace Govori
         }
 
         internal Task<string> Transcribe(string path, string mode, string language, string key, string model,
-            string data, bool allowModelDownload, Action<Dictionary<string, object>> onMessage, CancellationToken cancellation)
+            string data, Action<Dictionary<string, object>> onMessage, CancellationToken cancellation)
         {
-            return Run(new { path, mode, language, key, home, model, data, allowModelDownload }, key, onMessage, cancellation);
+            return Run(new { path, mode, language, key, home, model, data }, key, onMessage, cancellation);
         }
 
         private async Task<string> Run(object payload, string key,

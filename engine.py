@@ -136,17 +136,50 @@ def cuda_libraries(paths):
             handle.close()
 
 
+def model_files_ready(path):
+    return (all((path / item).is_file() for item in ("model.bin", "config.json", "tokenizer.json"))
+            and any(path.glob("vocabulary.*")))
+
+
 def model_location(home, data, name):
     from huggingface_hub import try_to_load_from_cache
 
     for cache in (Path(home) / "models", Path(data) / "models"):
         location = cache / name
-        if (location / "model.bin").is_file():
-            return cache, str(location), True
+        if model_files_ready(location):
+            return str(location)
         found = try_to_load_from_cache(f"Systran/faster-whisper-{name}", "model.bin", cache_dir=str(cache))
-        if isinstance(found, str):
-            return cache, name, True
-    return Path(data) / "models", name, False
+        if isinstance(found, str) and model_files_ready(Path(found).parent):
+            return str(Path(found).parent)
+    return None
+
+
+def download_whisper(name, cache):
+    from huggingface_hub import hf_hub_download, snapshot_download
+    from tqdm.std import tqdm
+
+    class WeightsProgress(tqdm):
+        def __init__(self, *args, **kwargs):
+            kwargs.update(disable=False, mininterval=0.25, file=io.StringIO())
+            super().__init__(*args, **kwargs)
+
+        def display(self, msg=None, pos=None):
+            emit("download", received=int(self.n), total=int(self.total or 0))
+
+    emit("stage", status=f"Скачиваю Whisper {name}…", activity="download")
+    repo = f"Systran/faster-whisper-{name}"
+    try:
+        weights = Path(hf_hub_download(repo, "model.bin", cache_dir=cache, token=False, tqdm_class=WeightsProgress))
+        location = Path(snapshot_download(
+            repo, revision=weights.parent.name, cache_dir=cache, token=False,
+            allow_patterns=["config.json", "tokenizer.json", "vocabulary.*", "preprocessor_config.json"],
+        ))
+    except Exception as error:
+        raise RuntimeError("Не удалось скачать Whisper. Проверьте интернет и свободное место, затем нажмите «Распознать» ещё раз.") from error
+
+    if not model_files_ready(location):
+        raise RuntimeError("Whisper скачался не полностью. Повторите запуск, чтобы докачать файлы.")
+    return str(location)
 
 
 def gpu_status(home, data, paths):
@@ -176,7 +209,7 @@ def gpu_status(home, data, paths):
             preferred = ("float16", "int8_float16", "int8_float32", "float32") if info["model"] == "large-v3" else (
                 "int8_float16", "float16", "int8_float32", "float32")
             compute = next(kind for kind in preferred if kind in available)
-        _, _, cached = model_location(home, data, info["model"])
+        cached = model_location(home, data, info["model"]) is not None
         return dict(info, state="ready", compute=compute, cached=cached)
     except (ImportError, OSError, RuntimeError, StopIteration) as error:
         return dict(info, state="broken", reason="CUDA-библиотеки или движок не запустились. " + (str(error) or type(error).__name__))
@@ -190,19 +223,15 @@ def gpu_engine(job):
     if status["state"] != "ready":
         raise RuntimeError(status["reason"])
     name = status["model"]
-    cache, model_source, cached = model_location(home, data, name)
-    allow_download = job.get("allowModelDownload", False)
-    if not cached and not allow_download:
-        raise RuntimeError("Сначала разрешите загрузку Whisper в окне программы.")
-    if not cached:
-        emit("stage", status=f"Скачиваю Whisper {name}…")
-        cache.mkdir(parents=True, exist_ok=True)
+    model_source = model_location(home, data, name)
+    if model_source is None:
+        model_source = download_whisper(name, Path(data) / "models")
     emit("stage", status=f"Открываю Whisper {name} на GPU…")
     with cuda_libraries(paths):
         from faster_whisper import BatchedInferencePipeline, WhisperModel
 
         model = WhisperModel(model_source, device="cuda", device_index=status["index"],
-                             compute_type=status["compute"], download_root=str(cache), local_files_only=not allow_download)
+                             compute_type=status["compute"], local_files_only=True)
         yield BatchedInferencePipeline(model=model), 16 if status["mib"] >= 12288 else 4, name
 
 

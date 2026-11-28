@@ -24,7 +24,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("ГОВОРИ!")]
 [assembly: AssemblyDescription("Расшифровка аудио и видео")]
-[assembly: AssemblyFileVersion("1.2.2.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 
 namespace Govori
 {
@@ -88,7 +88,7 @@ namespace Govori
         private readonly List<Rectangle> bars = new List<Rectangle>();
         private readonly Stopwatch motionTime = new Stopwatch();
         private readonly DispatcherTimer animation;
-        private readonly Viewbox stillMascot;
+        private readonly IdleMascot idleMascot;
         private readonly CassetteFilm film = new CassetteFilm();
         private readonly Viewbox filmView;
         private CancellationTokenSource stop;
@@ -110,9 +110,9 @@ namespace Govori
             Window = (Window)Load("Main.xaml");
             Window.Icon = LogoImage(64);
             Get<ContentControl>("HeaderLogo").Content = Load("Logo.xaml");
-            stillMascot = (Viewbox)Load("Mascot.xaml");
+            idleMascot = new IdleMascot((Viewbox)Load("Mascot.xaml"));
             filmView = new Viewbox { Child = film, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            Get<ContentControl>("MascotHost").Content = stillMascot;
+            Get<ContentControl>("MascotHost").Content = idleMascot.View;
             foreach (int height in WaveHeights)
             {
                 var bar = new Rectangle { Width = 4, Height = height, Fill = Ink, RadiusX = 1.5, RadiusY = 1.5 };
@@ -135,6 +135,8 @@ namespace Govori
                 if (e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.Control) { PickFiles(); e.Handled = true; }
             };
             Window.PreviewDragOver += OnDrag;
+            Window.PreviewMouseMove += (s, e) => { if (stop == null) idleMascot.PointAt(e.GetPosition(idleMascot.Art)); };
+            Window.MouseLeave += (s, e) => idleMascot.PointAt(null);
             Window.DragLeave += (s, e) => BrushDrop(false);
             Window.PreviewDrop += OnDrop;
             Window.Closing += OnClose;
@@ -143,7 +145,7 @@ namespace Govori
             Get<RadioButton>("GpuMode").Checked += (s, e) => RefreshMode();
             Get<RadioButton>("ApiMode").Checked += async (s, e) => { RefreshMode(); if (!cloudLoaded) await ReloadModels(false); };
             Get<Button>("GpuSetup").Click += async (s, e) => ShowGpu(await EnsureGpu());
-            Window.Loaded += async (s, e) => await EnsureGpu();
+            Window.Loaded += async (s, e) => { idleMascot.Resume(); await EnsureGpu(); };
             Get<ComboBox>("ApiModels").SelectionChanged += (s, e) => Refresh();
             Get<ListBox>("JobsList").SelectionChanged += (s, e) => Refresh();
             Get<ListBox>("JobsList").MouseDoubleClick += (s, e) => { if (!IsQueue && HasText(Selected)) ViewText(); };
@@ -251,6 +253,7 @@ namespace Govori
 
         private void OnDrag(object sender, DragEventArgs e)
         {
+            if (stop == null) idleMascot.PointAt(e.GetPosition(idleMascot.Art));
             bool files = e.Data.GetDataPresent(DataFormats.FileDrop);
             e.Effects = files ? DragDropEffects.Copy : DragDropEffects.None;
             BrushDrop(files);
@@ -330,7 +333,7 @@ namespace Govori
             stack.Children.Add(name);
             stack.Children.Add(details);
             var links = new WrapPanel { Margin = new Thickness(0, 0, 0, 9) };
-            var driver = DialogButton("Драйвер NVIDIA", () => OpenLink("https://www.nvidia.com/download/index.aspx"));
+            var driver = DialogButton("Драйвер NVIDIA", () => OpenLink("https://www.nvidia.com/en-us/drivers/"));
             var cuda = DialogButton("Скачать CUDA 12", () => OpenLink("https://developer.nvidia.com/cuda-12-9-1-download-archive"), Lime);
             var cudnn = DialogButton("Установить cuDNN 9", () => OpenLink("https://docs.nvidia.com/deeplearning/cudnn/installation/latest/windows.html"), Lime);
             var cards = DialogButton("Совместимые GPU", () => OpenLink("https://developer.nvidia.com/cuda/gpus"));
@@ -342,7 +345,7 @@ namespace Govori
                 details.Text = (status.Name == null ? "" : "Compute Capability " + status.Capability +
                     "  ·  Память " + status.VideoMemory + " МБ\n") +
                     (status.Ready ? "CUDA и cuDNN загружаются. Модель Whisper " + status.Model +
-                        (status.Cached ? " уже на диске." : " можно скачать при первом запуске.") : status.Reason);
+                        (status.Cached ? " уже на диске." : " скачается при первом нажатии «Распознать».") : status.Reason);
                 cuda.Visibility = cudnn.Visibility = status.State == "missing" || status.State == "broken"
                     ? Visibility.Visible : Visibility.Collapsed;
                 driver.Visibility = status.Ready ? Visibility.Collapsed : Visibility.Visible;
@@ -380,7 +383,6 @@ namespace Govori
             if (previous == null && queue.Count == 0) PickFiles();
             if (previous == null && queue.Count == 0) return;
             if (IsApi && cloudBusy) { SetStatus("Загружаю модели OpenAI…"); return; }
-            bool allowModelDownload = false;
             CloudModel model = null;
             string key = null;
             Runtime runtime;
@@ -399,13 +401,6 @@ namespace Govori
                     var detected = await EnsureGpu();
                     if (stop != null || closing) return;
                     if (!detected.Ready) { ShowGpu(detected); return; }
-                    if (!detected.Cached)
-                    {
-                        allowModelDownload = MessageBox.Show(Window, "Загрузить Whisper " + detected.Model +
-                            " при запуске? Модель будет сохранена на этом ПК.", "Загрузка Whisper",
-                            MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
-                        if (!allowModelDownload) return;
-                    }
                 }
                 runtime = new Runtime();
             }
@@ -424,11 +419,13 @@ namespace Govori
             string mode = model == null ? "gpu" : "api";
             string language = Convert.ToString(((ComboBoxItem)Get<ComboBox>("Language").SelectedItem).Tag);
             var progress = Get<ProgressBar>("Progress");
+            var heroStatus = Get<TextBlock>("HeroStatus");
             var failures = new List<Job>();
             Job last = null;
             stop = new CancellationTokenSource();
             Get<RadioButton>("QueueTab").IsChecked = true;
-            Get<TextBlock>("HeroStatus").Text = "РАСПОЗНАЮ РЕЧЬ";
+            heroStatus.Text = "РАСПОЗНАЮ РЕЧЬ";
+            idleMascot.Pause();
             if (SystemParameters.ClientAreaAnimation)
             {
                 ShowFilmFrame(0);
@@ -454,12 +451,36 @@ namespace Govori
                     Refresh();
                     try
                     {
-                        string transcript = await runtime.Transcribe(job.Path, mode, language, key, model == null ? null : model.Id, data, allowModelDownload,
+                        string transcript = await runtime.Transcribe(job.Path, mode, language, key, model == null ? null : model.Id, data,
                             message =>
                             {
                                 switch (Convert.ToString(message["kind"]))
                                 {
-                                    case "stage": SetStatus(job.Name + "  ·  " + message["status"]); break;
+                                    case "stage":
+                                        object activity;
+                                        bool download = message.TryGetValue("activity", out activity) && Convert.ToString(activity) == "download";
+                                        heroStatus.Text = download ? "СКАЧИВАЮ WHISPER" : "РАСПОЗНАЮ РЕЧЬ";
+                                        AutomationProperties.SetName(progress, download ? "Загрузка Whisper" : "Ход распознавания");
+                                        SetStatus(job.Name + "  ·  " + message["status"]);
+                                        if (download)
+                                        {
+                                            gpu = null;
+                                            job.Label = "Скачиваю Whisper…";
+                                        }
+                                        progress.IsIndeterminate = true;
+                                        break;
+                                    case "download":
+                                        long received = Convert.ToInt64(message["received"]);
+                                        long total = Convert.ToInt64(message["total"]);
+                                        if (total > 0)
+                                        {
+                                            int downloaded = (int)Math.Min(100, received * 100.0 / total);
+                                            progress.IsIndeterminate = false;
+                                            progress.Value = downloaded;
+                                            job.Label = "Whisper · " + downloaded + "%";
+                                            SetStatus("Whisper  ·  " + ModelSize(received) + " из " + ModelSize(total));
+                                        }
+                                        break;
                                     case "done":
                                         seconds = Convert.ToDecimal(message["billedSeconds"], CultureInfo.InvariantCulture);
                                         engineModel = Convert.ToString(message["model"]);
@@ -473,7 +494,6 @@ namespace Govori
                             }, stop.Token);
 
                         job.Model = model == null ? "Whisper " + engineModel + " · GPU" : model.Id;
-                        if (model == null && allowModelDownload) gpu = null;
                         job.Cost = model == null ? (decimal?)null : seconds * model.PerMinute / 60;
                         SaveResult(job, transcript);
                         queue.Remove(job);
@@ -498,10 +518,11 @@ namespace Govori
                 stop = null;
                 animation.Stop();
                 motionTime.Reset();
-                Get<ContentControl>("MascotHost").Content = stillMascot;
+                Get<ContentControl>("MascotHost").Content = idleMascot.View;
                 Animate();
                 if (!closing)
                 {
+                    idleMascot.Resume();
                     if (failures.Count > 0)
                     {
                         Get<RadioButton>("QueueTab").IsChecked = true;
@@ -531,6 +552,7 @@ namespace Govori
             if (stop != null && MessageBox.Show(Window, "Остановить очередь и закрыть приложение?", "ГОВОРИ!",
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) { e.Cancel = true; return; }
             closing = true;
+            idleMascot.Pause();
             if (stop != null) stop.Cancel();
         }
 
@@ -689,6 +711,9 @@ namespace Govori
 
         private static string CostLabel(decimal value)
         { return value > 0 && value < 0.0001m ? "< $0.0001" : "$" + value.ToString("0.0000", CultureInfo.InvariantCulture); }
+
+        private static string ModelSize(long bytes)
+        { return (bytes / (1024.0 * 1024.0)).ToString("0.0", CultureInfo.CurrentCulture) + " МБ"; }
 
         private void Clean(bool interactive = true)
         {
