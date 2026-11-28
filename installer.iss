@@ -42,6 +42,7 @@ Source: "{#PackageRoot}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PackageRoot}\Govori-logo.svg"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PackageRoot}\assets\download-windows.svg"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "{#PackageRoot}\assets\download-portable.svg"; DestDir: "{app}\assets"; Flags: ignoreversion
+Source: "{#PackageRoot}\assets\govori-screen.png"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "{#PackageRoot}\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]

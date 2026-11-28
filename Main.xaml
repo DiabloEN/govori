@@ -188,7 +188,7 @@
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <StackPanel x:Name="QueueActions" Orientation="Horizontal" VerticalAlignment="Center">
                                     <Button x:Name="RemoveButton" Style="{StaticResource Button}" Content="Убрать из очереди" />
-                                    <Button x:Name="ErrorButton" Style="{StaticResource Button}" Content="Ошибка" Margin="6,0,0,0" Visibility="Collapsed"/>
+                                    <Button x:Name="ErrorButton" Style="{StaticResource Button}" Content="Что случилось?" Margin="6,0,0,0" Visibility="Collapsed"/>
                                     <Button x:Name="CleanButton" Style="{StaticResource Button}" Content="Очистить остатки" Margin="6,0,0,0" ToolTip="Удалить временные файлы приложения"/>
                                 </StackPanel>
                                 <StackPanel x:Name="DoneActions" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
@@ -206,6 +206,7 @@
                 <Grid Grid.Row="3" Margin="0,6,0,0">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="160"/></Grid.ColumnDefinitions>
                     <TextBlock x:Name="FooterStatus" Text="Временное аудио хранится только в памяти" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="12" />
+                    <Button x:Name="StatusError" Grid.Column="1" Content="Диагностика" Visibility="Collapsed" HorizontalAlignment="Right" Padding="6,2" FontSize="12"/>
                     <ProgressBar x:Name="Progress" Grid.Column="1" Height="7" Visibility="Collapsed" VerticalAlignment="Center" Foreground="#7460B5" Background="#EDE5D3" BorderThickness="0" AutomationProperties.Name="Ход распознавания"/>
                 </Grid>
             </Grid>

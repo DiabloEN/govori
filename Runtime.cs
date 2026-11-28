@@ -12,6 +12,55 @@ using System.Web.Script.Serialization;
 
 namespace Govori
 {
+    internal sealed class Diagnostic : InvalidOperationException
+    {
+        private const string Marker = "\n\nГОВОРИ! · ";
+
+        internal Diagnostic(string code, string advice, string detail = null)
+            : base(advice + Marker + code + (String.IsNullOrWhiteSpace(detail) ? "" : "\n" + Safe(detail))) { }
+
+        private Diagnostic(string message) : base(message) { }
+
+        internal static Diagnostic FromEngine(string message)
+        { return new Diagnostic(Safe(message)); }
+
+        internal static string Summary(string message)
+        {
+            int start = message.IndexOf(Marker, StringComparison.Ordinal);
+            return start < 0 ? message : message.Substring(0, start);
+        }
+
+        internal static bool HasCodePrefix(string message, string prefix)
+        { return message.IndexOf(Marker + prefix, StringComparison.Ordinal) >= 0; }
+
+        internal static string Safe(string detail)
+        {
+            detail = Regex.Replace(detail, @"(?i)\bsk-[a-z0-9_-]{8,}", "[ключ скрыт]");
+            detail = Regex.Replace(detail, @"(?i)\bBearer\s+[^\s,;""']+", "Bearer [скрыто]");
+            return detail.Length > 1600 ? detail.Substring(0, 1600) + "…" : detail;
+        }
+
+        internal static string Details(Exception error)
+        { return error.GetType().Name + " · 0x" + error.HResult.ToString("X8") + "\n" + error.Message; }
+
+        internal static Diagnostic FileOperation(string code, string action, Exception error, string advice)
+        {
+            int windowsCode = error.HResult & 0xffff;
+            string step;
+            if (error is UnauthorizedAccessException || windowsCode == 5)
+                step = "Windows отказала в доступе. Проверьте разрешения на файл и папку. " + advice;
+            else if (windowsCode == 39 || windowsCode == 112)
+                step = "На диске закончилось место. Освободите место и повторите действие.";
+            else if (windowsCode == 32 || windowsCode == 33)
+                step = "Файл занят другой программой. Закройте её и повторите действие.";
+            else if (error is FileNotFoundException || error is DirectoryNotFoundException)
+                step = "Windows не нашла файл или папку. " + advice;
+            else
+                step = advice;
+            return new Diagnostic(code, action + " " + step, Details(error));
+        }
+    }
+
     internal class Runtime
     {
         private static readonly Encoding Utf8 = new UTF8Encoding(false);
@@ -51,7 +100,7 @@ namespace Govori
                 python = executable;
                 return;
             }
-            throw new InvalidOperationException("Среда Python не найдена. Распакуйте переносимый ZIP целиком или создайте .venv по README.");
+            throw new Diagnostic("ENGINE-MISSING", "Среда Python для распознавания не найдена. Переустановите ГОВОРИ! или распакуйте Portable целиком. Для версии из исходников создайте .venv по README.");
         }
 
         internal async Task<GpuInfo> ProbeGpu(string data)
@@ -62,7 +111,7 @@ namespace Govori
                 {
                     if (Convert.ToString(message["kind"]) == "probe") result = new GpuInfo(message);
                 }, timeout.Token);
-            if (result == null) throw new InvalidOperationException("Движок не вернул сведения о GPU.");
+            if (result == null) throw new Diagnostic("GPU-PROBE", "Движок не вернул сведения о GPU. Нажмите «Проверить снова». Если сбой повторяется, переустановите ГОВОРИ!.");
             return result;
         }
 
@@ -99,7 +148,11 @@ namespace Govori
             using (var process = new Process { StartInfo = start })
             {
                 cancellation.ThrowIfCancellationRequested();
-                process.Start();
+                try { process.Start(); }
+                catch (System.ComponentModel.Win32Exception error)
+                {
+                    throw new Diagnostic("ENGINE-START", "Windows не смогла запустить движок распознавания. Проверьте, установился ли ГОВОРИ! полностью и не поместил ли антивирус python.exe в карантин.", Diagnostic.Details(error));
+                }
                 using (cancellation.Register(() => Kill(process)))
                 {
                     Task<string> errors = process.StandardError.ReadToEndAsync();
@@ -133,21 +186,33 @@ namespace Govori
                         cancellation.ThrowIfCancellationRequested();
                         if (!complete || process.ExitCode != 0)
                         {
-                            if (String.IsNullOrWhiteSpace(error)) error = diagnostic;
-                            if (String.IsNullOrWhiteSpace(error)) error = "Движок завершился с кодом " + process.ExitCode + ".";
-                            if (!String.IsNullOrEmpty(key)) error = error.Replace(key, "[ключ скрыт]");
-                            throw new InvalidOperationException(error.Length > 1100 ? error.Substring(0, 1100) : error);
+                            if (!String.IsNullOrWhiteSpace(error))
+                                throw Diagnostic.FromEngine(HideKey(error, key));
+                            throw Crashed(process.ExitCode, HideKey(diagnostic, key));
                         }
                         return transcript.ToString();
                     }
-                    catch (IOException)
+                    catch (IOException ioError)
                     {
                         cancellation.ThrowIfCancellationRequested();
-                        throw;
+                        if (process.HasExited)
+                            throw Crashed(process.ExitCode, HideKey(errors.Status == TaskStatus.RanToCompletion ? errors.Result : Diagnostic.Details(ioError), key));
+                        throw new Diagnostic("ENGINE-IO", "Связь с движком распознавания прервалась. Повторите задание. Если ошибка повторится, перезапустите приложение.", Diagnostic.Details(ioError));
                     }
                     finally { Kill(process); }
                 }
             }
+        }
+
+        private static string HideKey(string text, string key)
+        { return String.IsNullOrEmpty(key) ? text : text.Replace(key, "[ключ скрыт]"); }
+
+        private static Diagnostic Crashed(int exitCode, string detail)
+        {
+            string action = exitCode == unchecked((int)0xC0000135)
+                ? "Windows не нашла DLL движка. Установите Microsoft Visual C++ Redistributable x64 и переустановите приложение."
+                : "Движок распознавания завершился без результата. Повторите задание. Если сбой повторится, скопируйте код завершения. Для режима NVIDIA также запустите проверку GPU.";
+            return new Diagnostic("ENGINE-EXIT", action, "Exit code 0x" + exitCode.ToString("X8") + "\n" + detail.Trim());
         }
 
         private static void Kill(Process process)

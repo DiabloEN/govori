@@ -41,7 +41,7 @@ if ($LASTEXITCODE -ne 0) { throw 'The portable interpreter could not load its de
 & (Join-Path $PSScriptRoot 'build.ps1') -Output (Join-Path $Stage 'Govori.exe')
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md'), (Join-Path $PSScriptRoot 'LICENSE'), (Join-Path $PSScriptRoot 'Govori-logo.svg') -Destination $Stage
 $assets = New-Item -ItemType Directory -Path (Join-Path $Stage 'assets')
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'assets\download-windows.svg'), (Join-Path $PSScriptRoot 'assets\download-portable.svg') -Destination $assets.FullName
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'assets\download-windows.svg'), (Join-Path $PSScriptRoot 'assets\download-portable.svg'), (Join-Path $PSScriptRoot 'assets\govori-screen.png') -Destination $assets.FullName
 New-Item -ItemType Directory -Path (Split-Path -Parent $Archive) -Force | Out-Null
 Compress-Archive -Path (Join-Path $Stage '*') -DestinationPath $Archive
 Get-FileHash -LiteralPath $Archive

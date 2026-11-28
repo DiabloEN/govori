@@ -24,7 +24,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("ГОВОРИ!")]
 [assembly: AssemblyDescription("Расшифровка аудио и видео")]
-[assembly: AssemblyFileVersion("1.3.2.0")]
+[assembly: AssemblyFileVersion("1.3.3.0")]
 
 namespace Govori
 {
@@ -66,7 +66,8 @@ namespace Govori
                 }
                 catch (Exception error)
                 {
-                    MessageBox.Show(error.Message, "ГОВОРИ!", MessageBoxButton.OK, MessageBoxImage.Error);
+                    var failure = error as Diagnostic ?? new Diagnostic("APP-STARTUP", "ГОВОРИ! не смогло открыть окно или продолжить работу. Перезапустите приложение. Если сбой повторится, скопируйте сообщение сочетанием Ctrl+C.", Diagnostic.Details(error));
+                    MessageBox.Show(failure.Message, "ГОВОРИ!", MessageBoxButton.OK, MessageBoxImage.Error);
                 }
                 finally { mutex.ReleaseMutex(); }
             }
@@ -98,6 +99,8 @@ namespace Govori
         private bool cloudBusy;
         private bool cloudLoaded;
         private string cloudStatus;
+        private string statusDiagnostic;
+        private string cloudDiagnostic;
         private GpuInfo gpu;
         private Task<GpuInfo> gpuTask;
         private string historyPath { get { return Path.Combine(data, "history"); } }
@@ -152,14 +155,19 @@ namespace Govori
             Get<Button>("SettingsButton").Click += async (s, e) => { if (EditKey()) await ReloadModels(true); };
             Get<Button>("RunButton").Click += async (s, e) => await RunQueue();
             Get<Button>("RemoveButton").Click += (s, e) => { if (Selected != null && Selected != active) { queue.Remove(Selected); Refresh(); } };
-            Get<Button>("ErrorButton").Click += (s, e) => Warn(Selected.Error);
+            Get<Button>("ErrorButton").Click += (s, e) => ShowDiagnostic(Selected.Error);
+            Get<Button>("StatusError").Click += (s, e) => ShowDiagnostic(statusDiagnostic);
             Get<Button>("CleanButton").Click += (s, e) => Clean();
             Get<Button>("ViewButton").Click += (s, e) => ViewText();
             Get<Button>("SaveButton").Click += (s, e) => SaveText();
             Get<Button>("DeleteTextButton").Click += (s, e) => DeleteText();
             Get<Button>("ForgetButton").Click += (s, e) => Forget();
             try { LoadHistory(); Clean(false); }
-            catch (Exception error) { SetStatus("Не удалось прочитать историю: " + error.Message); }
+            catch (Exception error)
+            {
+                SetFailure(Diagnostic.FileOperation("HISTORY-READ", "Не удалось прочитать историю.", error,
+                    "Проверьте доступ к папке %LOCALAPPDATA%\\Govori\\history.").Message);
+            }
             RefreshList();
             AddFiles(files);
         }
@@ -188,8 +196,52 @@ namespace Govori
         private string TextPath(Job job) { return Path.Combine(historyPath, job.Id + ".txt"); }
         private string RecordPath(Job job) { return Path.Combine(historyPath, job.Id + ".json"); }
         private static Brush MakeBrush(string hex) { return (Brush)new BrushConverter().ConvertFromString(hex); }
-        private void SetStatus(string message) { Get<TextBlock>("FooterStatus").Text = message; }
+        private void SetStatus(string message)
+        {
+            statusDiagnostic = null;
+            Get<Button>("StatusError").Visibility = Visibility.Collapsed;
+            Get<TextBlock>("FooterStatus").Text = message;
+            Get<TextBlock>("FooterStatus").ToolTip = message;
+        }
+
+        private void SetFailure(string message)
+        {
+            SetStatus(Diagnostic.Summary(message));
+            statusDiagnostic = message;
+            Get<Button>("StatusError").Visibility = Visibility.Visible;
+        }
+
         private void Warn(string message) { MessageBox.Show(Window, message, "ГОВОРИ!", MessageBoxButton.OK, MessageBoxImage.Information); }
+
+        private void ShowDiagnostic(string message, Window owner = null)
+        {
+            if (String.IsNullOrWhiteSpace(message)) return;
+            var panel = new DockPanel { Margin = new Thickness(16) };
+            Window dialog = Dialog("Диагностика · ГОВОРИ!", 635, 300, panel);
+            if (owner != null) dialog.Owner = owner;
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
+            DockPanel.SetDock(actions, Dock.Bottom);
+            panel.Children.Add(actions);
+            Button copy = null;
+            copy = DialogButton("Копировать диагностику", () =>
+            {
+                try { Clipboard.SetText(message); copy.Content = "Скопировано"; }
+                catch (System.Runtime.InteropServices.ExternalException)
+                {
+                    MessageBox.Show(dialog, "Буфер обмена занят. Повторите копирование.", "ГОВОРИ!");
+                }
+            }, Lime);
+            actions.Children.Add(copy);
+            Button close = DialogButton("Закрыть", dialog.Close);
+            close.IsCancel = true;
+            actions.Children.Add(close);
+            panel.Children.Add(new TextBox { Text = message, IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(9) });
+            dialog.ShowDialog();
+        }
+
+        private void ShowFileFailure(string code, string action, Exception error, string advice, Window owner = null)
+        { ShowDiagnostic(Diagnostic.FileOperation(code, action, error, advice).Message, owner); }
 
         private void RefreshList()
         {
@@ -206,6 +258,7 @@ namespace Govori
             Get<ComboBox>("ApiModels").Visibility = IsApi ? Visibility.Visible : Visibility.Collapsed;
             Get<Button>("GpuSetup").Visibility = IsApi ? Visibility.Collapsed : Visibility.Visible;
             if (!IsApi) SetStatus("Временное аудио хранится только в памяти");
+            else if (cloudDiagnostic != null) SetFailure(cloudDiagnostic);
             else if (cloudStatus != null) SetStatus(cloudStatus);
             Refresh();
         }
@@ -248,7 +301,9 @@ namespace Govori
         {
             var dialog = FilePicker();
             dialog.Multiselect = true;
-            if (dialog.ShowDialog(Window) == true) AddFiles(dialog.FileNames);
+            try { if (dialog.ShowDialog(Window) == true) AddFiles(dialog.FileNames); }
+            catch (Exception error)
+            { ShowFileFailure("AUDIO-PICKER", "Не удалось выбрать исходный файл.", error, "Попробуйте добавить локальный файл через перетаскивание."); }
         }
 
         private void OnDrag(object sender, DragEventArgs e)
@@ -263,7 +318,8 @@ namespace Govori
         private void OnDrop(object sender, DragEventArgs e)
         {
             BrushDrop(false);
-            if (e.Data.GetDataPresent(DataFormats.FileDrop)) AddFiles((string[])e.Data.GetData(DataFormats.FileDrop));
+            if (e.Data.GetDataPresent(DataFormats.FileDrop)) AddFiles(e.Data.GetData(DataFormats.FileDrop) as string[]);
+            else if (stop == null) SetStatus("Перетащите аудио или видео из Проводника Windows.");
             e.Handled = true;
         }
 
@@ -273,16 +329,23 @@ namespace Govori
         {
             if (files == null || files.Length == 0) return;
             int count = 0;
+            int unavailable = 0;
             foreach (string path in files)
             {
-                if (!File.Exists(path)) continue;
+                if (!File.Exists(path)) { unavailable++; continue; }
                 string full = Path.GetFullPath(path);
                 if (queue.Any(j => String.Equals(j.Path, full, StringComparison.OrdinalIgnoreCase))) continue;
                 queue.Add(NewJob(full));
                 count++;
             }
             Get<RadioButton>("QueueTab").IsChecked = true;
-            if (stop == null) SetStatus(count == 0 ? "Новых файлов нет" : "Добавлено файлов: " + count);
+            if (stop == null)
+            {
+                if (unavailable > 0)
+                    SetFailure(new Diagnostic("AUDIO-ADD", "Часть файлов недоступна. Проверьте, что выбрали аудио или видео и файлы скачаны на компьютер.",
+                        "Добавлено файлов · " + count + "\nПропущено недоступных файлов или папок · " + unavailable).Message);
+                else SetStatus(count == 0 ? "Эти файлы уже в очереди" : "Добавлено файлов: " + count);
+            }
             Refresh();
         }
 
@@ -295,7 +358,13 @@ namespace Govori
             var dialog = FilePicker();
             dialog.FileName = job.Name;
             dialog.Title = "Укажите исходную запись";
-            return dialog.ShowDialog(Window) == true ? dialog.FileName : null;
+            SetFailure(new Diagnostic("AUDIO-MISSING", "Исходная запись перемещена или недоступна. Укажите, где она находится сейчас.", job.Name).Message);
+            try { return dialog.ShowDialog(Window) == true ? dialog.FileName : null; }
+            catch (Exception error)
+            {
+                ShowFileFailure("AUDIO-PICKER", "Не удалось выбрать исходный файл.", error, "Добавьте запись в очередь заново.");
+                return null;
+            }
         }
 
         private async Task<GpuInfo> EnsureGpu(bool force = false)
@@ -318,8 +387,11 @@ namespace Govori
         private async Task<GpuInfo> ReadGpu()
         {
             try { return await new Runtime().ProbeGpu(data); }
-            catch (OperationCanceledException) { return new GpuInfo("Проверка GPU заняла слишком много времени. Попробуйте снова."); }
-            catch (Exception error) { return new GpuInfo(error.Message); }
+            catch (OperationCanceledException) { return new GpuInfo(new Diagnostic("GPU-PROBE-TIMEOUT", "Проверка GPU заняла слишком много времени. Нажмите «Проверить снова».").Message); }
+            catch (Exception error)
+            {
+                return new GpuInfo((error as Diagnostic ?? new Diagnostic("GPU-PROBE", "Не удалось проверить видеокарту. Нажмите «Проверить снова».", Diagnostic.Details(error))).Message);
+            }
         }
 
         private void ShowGpu(GpuInfo detected)
@@ -339,6 +411,8 @@ namespace Govori
             var cards = DialogButton("Совместимые GPU", () => OpenLink("https://developer.nvidia.com/cuda/gpus"));
             foreach (var link in new[] { driver, cuda, cudnn, cards }) links.Children.Add(link);
             stack.Children.Add(links);
+            string failure = null;
+            var diagnostics = DialogButton("Диагностика", () => ShowDiagnostic(failure, dialog));
             Action<GpuInfo> show = status =>
             {
                 name.Text = status.Name ?? "NVIDIA · GPU";
@@ -349,6 +423,8 @@ namespace Govori
                 cuda.Visibility = cudnn.Visibility = status.State == "missing" || status.State == "broken"
                     ? Visibility.Visible : Visibility.Collapsed;
                 driver.Visibility = status.Ready ? Visibility.Collapsed : Visibility.Visible;
+                failure = status.Failure;
+                diagnostics.Visibility = status.Ready ? Visibility.Collapsed : Visibility.Visible;
             };
             show(detected);
             Button recheck = null;
@@ -359,15 +435,18 @@ namespace Govori
                 show(await EnsureGpu(true));
                 recheck.IsEnabled = true;
             });
-            recheck.HorizontalAlignment = HorizontalAlignment.Left;
-            stack.Children.Add(recheck);
+            var tools = new StackPanel { Orientation = Orientation.Horizontal };
+            tools.Children.Add(recheck);
+            tools.Children.Add(diagnostics);
+            stack.Children.Add(tools);
             dialog.ShowDialog();
         }
 
         private void OpenLink(string url)
         {
             try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
-            catch (Exception error) { Warn(error.Message); }
+            catch (Exception error)
+            { ShowDiagnostic(new Diagnostic("APP-BROWSER", "Windows не смогла открыть ссылку. Проверьте браузер по умолчанию или скопируйте адрес.", url + "\n" + Diagnostic.Details(error)).Message); }
         }
 
         private async Task RunQueue()
@@ -404,7 +483,13 @@ namespace Govori
                 }
                 runtime = new Runtime();
             }
-            catch (Exception error) { Warn(error.Message); return; }
+            catch (Exception error)
+            {
+                string message = (error as Diagnostic ?? new Diagnostic("JOB-PREPARE", "Не удалось подготовить распознавание. Проверьте настройки выбранного режима и повторите запуск.", Diagnostic.Details(error))).Message;
+                SetFailure(message);
+                ShowDiagnostic(message);
+                return;
+            }
 
             Job[] batch;
             if (previous == null) batch = queue.ToArray();
@@ -495,7 +580,12 @@ namespace Govori
 
                         job.Model = model == null ? "Whisper " + engineModel + " · GPU" : model.Id;
                         job.Cost = model == null ? (decimal?)null : seconds * model.PerMinute / 60;
-                        SaveResult(job, transcript);
+                        try { SaveResult(job, transcript); }
+                        catch (Exception error)
+                        {
+                            throw Diagnostic.FileOperation("HISTORY-WRITE", "Речь распознана, но сохранить результат не удалось.", error,
+                                "Проверьте свободное место и доступ к папке %LOCALAPPDATA%\\Govori\\history перед повторным запуском.");
+                        }
                         queue.Remove(job);
                         history.Insert(0, job);
                         last = job;
@@ -503,10 +593,12 @@ namespace Govori
                     catch (OperationCanceledException) { job.Label = "Остановлено"; break; }
                     catch (Exception error)
                     {
-                        job.Error = error.Message;
+                        job.Error = (error as Diagnostic ?? new Diagnostic("JOB-UNEXPECTED", "Распознавание прервалось. Повторите задание. Если ошибка повторится, скопируйте диагностику для поиска.", Diagnostic.Details(error))).Message;
                         job.Label = "Ошибка";
                         failures.Add(job);
-                        if (model != null) break;
+                        if (Diagnostic.HasCodePrefix(job.Error, "ENGINE-") || Diagnostic.HasCodePrefix(job.Error, "WHISPER-") ||
+                            Diagnostic.HasCodePrefix(job.Error, "GPU-") || Diagnostic.HasCodePrefix(job.Error, "HISTORY-") ||
+                            (model != null && !Diagnostic.HasCodePrefix(job.Error, "AUDIO-"))) break;
                     }
                 }
             }
@@ -528,7 +620,7 @@ namespace Govori
                         Get<RadioButton>("QueueTab").IsChecked = true;
                         Get<ListBox>("JobsList").SelectedItem = failures[0];
                         Get<TextBlock>("HeroStatus").Text = "ЕСТЬ ОШИБКА";
-                        SetStatus(failures[0].Error);
+                        SetStatus(Diagnostic.Summary(failures[0].Error));
                     }
                     else if (cancelled)
                     {
@@ -601,6 +693,8 @@ namespace Govori
             var selector = Get<ComboBox>("ApiModels");
             var previous = selector.SelectedItem as CloudModel;
             cloudBusy = true;
+            cloudLoaded = false;
+            cloudDiagnostic = null;
             models = new CloudModel[0];
             selector.ItemsSource = models;
             Refresh();
@@ -614,15 +708,22 @@ namespace Govori
                 selector.ItemsSource = models;
                 if (models.Length > 0)
                     selector.SelectedItem = models.FirstOrDefault(m => previous != null && m.Id == previous.Id) ?? models[0];
-                cloudStatus = models.Length == 0 ? "OpenAI не вернул поддерживаемых моделей для файлов" :
-                    "OpenAI подключён  ·  моделей: " + models.Length + "  ·  аудио отправляется в API при запуске";
+                if (models.Length == 0)
+                    throw new Diagnostic("OPENAI-NO-MODELS", "Проект OpenAI не вернул ни одной поддерживаемой модели для распознавания файлов. Проверьте доступ к транскрипции в настройках проекта.");
+                cloudStatus = "OpenAI подключён  ·  моделей: " + models.Length + "  ·  аудио отправляется в API при запуске";
             }
-            catch (TaskCanceledException) { cloudStatus = "OpenAI не ответил при загрузке моделей"; cloudLoaded = false; }
-            catch (System.Net.Http.HttpRequestException) { cloudStatus = "Не удалось загрузить модели OpenAI. Проверьте подключение"; cloudLoaded = false; }
-            catch (Exception error) { cloudStatus = error.Message; cloudLoaded = false; }
+            catch (Exception error)
+            {
+                cloudDiagnostic = (error as Diagnostic ?? new Diagnostic("OPENAI-MODELS", "Не удалось загрузить список моделей OpenAI. Попробуйте обновить его в настройках.", Diagnostic.Details(error))).Message;
+                cloudLoaded = false;
+            }
             finally
             {
-                if (IsApi || forced) SetStatus(cloudStatus);
+                if (IsApi || forced)
+                {
+                    if (cloudDiagnostic != null) SetFailure(cloudDiagnostic);
+                    else SetStatus(cloudStatus);
+                }
                 cloudBusy = false;
                 Refresh();
             }
@@ -663,7 +764,12 @@ namespace Govori
                 string key = entry.Password.Trim();
                 if (!Cloud.ValidKey(key)) { status.Text = "Проверьте формат ключа OpenAI."; return; }
                 try { Cloud.SaveKey(keyPath, key); cloudLoaded = false; dialog.DialogResult = true; }
-                catch (Exception error) { status.Text = error.Message; }
+                catch (System.Security.Cryptography.CryptographicException error)
+                {
+                    ShowDiagnostic(new Diagnostic("OPENAI-KEY-STORE", "Windows не смогла защитить ключ OpenAI. Войдите в обычную учётную запись Windows и попробуйте снова.", Diagnostic.Details(error)).Message, dialog);
+                }
+                catch (Exception error)
+                { ShowFileFailure("OPENAI-KEY-STORE", "Не удалось сохранить ключ OpenAI.", error, "Проверьте доступ к папке %LOCALAPPDATA%\\Govori.", dialog); }
             }, Lime);
             save.IsDefault = true;
             actions.Children.Add(save);
@@ -673,7 +779,8 @@ namespace Govori
             var remove = DialogButton("Забыть ключ", () =>
             {
                 try { File.Delete(keyPath); cloudLoaded = false; dialog.DialogResult = true; }
-                catch (Exception error) { status.Text = error.Message; }
+                catch (Exception error)
+                { ShowFileFailure("OPENAI-KEY-DELETE", "Не удалось удалить сохранённый ключ OpenAI.", error, "Проверьте доступ к папке %LOCALAPPDATA%\\Govori.", dialog); }
             }, Pink);
             remove.IsEnabled = saved;
             actions.Children.Add(remove);
@@ -686,6 +793,8 @@ namespace Govori
         private void LoadHistory()
         {
             if (!Directory.Exists(historyPath)) return;
+            int skipped = 0;
+            string detail = null;
             foreach (string file in Directory.EnumerateFiles(historyPath, "*.json").OrderByDescending(File.GetLastWriteTimeUtc))
             {
                 Guid parsed;
@@ -694,12 +803,22 @@ namespace Govori
                 try
                 {
                     var record = json.Deserialize<Job>(File.ReadAllText(file, Utf8));
-                    if (record == null || record.Id != id) continue;
+                    if (record == null || record.Id != id || String.IsNullOrEmpty(record.Name))
+                        throw new InvalidDataException("Неверная запись истории · " + Path.GetFileName(file));
                     SetResultLabel(record);
                     history.Add(record);
                 }
-                catch (ArgumentException) { }
+                catch (Exception error)
+                {
+                    if (!(error is ArgumentException) && !(error is InvalidOperationException) &&
+                        !(error is IOException) && !(error is UnauthorizedAccessException)) throw;
+                    skipped++;
+                    if (detail == null) detail = Diagnostic.Details(error);
+                }
             }
+            if (skipped > 0)
+                SetFailure(new Diagnostic("HISTORY-PARTIAL", "Часть истории не открылась. Остальные задания доступны. Проверьте доступ к папке %LOCALAPPDATA%\\Govori\\history.",
+                    "Записей пропущено · " + skipped + "\n" + detail).Message);
         }
 
         private void SaveResult(Job job, string result)
@@ -708,7 +827,13 @@ namespace Govori
             string path = TextPath(job);
             Store.Write(path, Utf8.GetBytes(String.IsNullOrWhiteSpace(result) ? "Речь не распознана." + Environment.NewLine : result));
             try { Store.Write(RecordPath(job), Utf8.GetBytes(json.Serialize(record))); }
-            catch { File.Delete(path); throw; }
+            catch
+            {
+                try { File.Delete(path); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                throw;
+            }
             SetResultLabel(job);
         }
 
@@ -745,8 +870,14 @@ namespace Govori
                 if (File.Exists(keyPath + ".pending")) { File.Delete(keyPath + ".pending"); count++; }
                 if (interactive) SetStatus(count == 0 ? "Временных файлов приложения нет" : "Удалено временных файлов: " + count);
             }
-            catch (IOException error) { if (interactive) Warn(error.Message); }
-            catch (UnauthorizedAccessException error) { if (interactive) Warn(error.Message); }
+            catch (Exception error)
+            {
+                if (!(error is IOException) && !(error is UnauthorizedAccessException)) throw;
+                var failure = Diagnostic.FileOperation("STORAGE-CLEAN", "Не удалось очистить временные файлы.", error,
+                    "Проверьте доступ к папке %LOCALAPPDATA%\\Govori.");
+                if (interactive) ShowDiagnostic(failure.Message);
+                else SetFailure(failure.Message);
+            }
         }
 
         private void ViewText()
@@ -769,7 +900,8 @@ namespace Govori
                     VerticalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = new FontFamily("Consolas"), Padding = new Thickness(10) });
                 dialog.ShowDialog();
             }
-            catch (Exception error) { Warn(error.Message); }
+            catch (Exception error)
+            { ShowFileFailure("HISTORY-TEXT-READ", "Не удалось открыть текст задания.", error, "Проверьте, сохранился ли TXT в истории. При необходимости распознайте исходник снова."); }
         }
 
         private void SaveText(Window owner = null)
@@ -777,16 +909,20 @@ namespace Govori
             Job job = Selected;
             if (!HasText(job)) return;
             var dialog = new SaveFileDialog { FileName = Path.GetFileNameWithoutExtension(job.Name) + "_текст.txt", Filter = "Текст UTF-8|*.txt", AddExtension = true };
-            if (dialog.ShowDialog(owner ?? Window) != true) return;
             try
             {
+                if (dialog.ShowDialog(owner ?? Window) != true) return;
                 string target = Path.GetFullPath(dialog.FileName);
                 if (target.StartsWith(historyPath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-                    throw new IOException("Выберите папку для экспорта вне внутренней истории приложения.");
+                {
+                    ShowDiagnostic(new Diagnostic("TXT-EXPORT-LOCATION", "Выберите папку для экспорта вне внутренней истории ГОВОРИ!.").Message, owner);
+                    return;
+                }
                 File.Copy(TextPath(job), target, true);
                 SetStatus("Текст сохранён: " + target);
             }
-            catch (Exception error) { Warn(error.Message); }
+            catch (Exception error)
+            { ShowFileFailure("TXT-EXPORT", "Не удалось сохранить TXT.", error, "Выберите другую папку или имя файла.", owner); }
         }
 
         private void DeleteText()
@@ -796,7 +932,8 @@ namespace Govori
             if (MessageBox.Show(Window, "Удалить текст задания «" + job.Name + "» из приложения?", "Удаление текста",
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             try { File.Delete(TextPath(job)); SetResultLabel(job); Refresh(); SetStatus("Текст удалён из приложения"); }
-            catch (Exception error) { Warn(error.Message); }
+            catch (Exception error)
+            { ShowFileFailure("HISTORY-TEXT-DELETE", "Не удалось удалить текст из истории.", error, "Проверьте, не открыт ли TXT в другой программе."); }
         }
 
         private void Forget()
@@ -804,7 +941,8 @@ namespace Govori
             Job job = Selected;
             if (job == null || HasText(job)) return;
             try { File.Delete(RecordPath(job)); history.Remove(job); Refresh(); SetStatus("Задание убрано из истории"); }
-            catch (Exception error) { Warn(error.Message); }
+            catch (Exception error)
+            { ShowFileFailure("HISTORY-DELETE", "Не удалось убрать задание из истории.", error, "Проверьте доступ к папке %LOCALAPPDATA%\\Govori\\history."); }
         }
     }
 }

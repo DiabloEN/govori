@@ -1,5 +1,7 @@
+import errno
 import io
 import json
+import math
 import os
 import sys
 import time
@@ -12,6 +14,25 @@ RATE = 16_000
 API_URL = "https://api.openai.com/v1/audio/transcriptions"
 
 
+class Failure(Exception):
+    def __init__(self, code, message, detail=None):
+        super().__init__(f"{message}\n\nГОВОРИ! · {code}" + (f"\n{detail}" if detail else ""))
+
+
+def error_detail(error):
+    return f"{type(error).__name__}: {error}"
+
+
+def audio_failure(error, decoding=False):
+    if isinstance(error, FileNotFoundError):
+        return Failure("AUDIO-MISSING", "Исходный файл не найден. Если его перенесли, уберите задание из очереди и добавьте файл заново.", error_detail(error))
+    if isinstance(error, PermissionError):
+        return Failure("AUDIO-ACCESS", "Windows не даёт прочитать файл. Проверьте доступ или скопируйте запись в локальную папку.", error_detail(error))
+    message = ("Чтение звука прервалось. Проверьте, что файл скачан целиком и воспроизводится. При необходимости пересохраните его в WAV или MP3."
+               if decoding else "Не удалось открыть аудио или видео. Проверьте, что запись воспроизводится. Если формат не поддерживается, пересохраните запись в WAV или MP3.")
+    return Failure("AUDIO-DECODE" if decoding else "AUDIO-OPEN", message, error_detail(error))
+
+
 def emit(kind, **data):
     print(json.dumps(dict(kind=kind, **data), ensure_ascii=True), flush=True)
 
@@ -22,7 +43,7 @@ def clock(seconds):
     return f"{hours:02}:{minutes:02}:{seconds // 100:02}.{seconds % 100:02}"
 
 
-def audio_blocks(container, stream, seconds):
+def decoded_blocks(container, stream, seconds):
     import av
     import numpy as np
 
@@ -56,6 +77,15 @@ def audio_blocks(container, stream, seconds):
         carry = np.concatenate((carry, fifo.read(fifo.samples).to_ndarray().reshape(-1)))
     if carry.size:
         yield carry
+
+
+def audio_blocks(container, stream, seconds):
+    import av
+
+    try:
+        yield from decoded_blocks(container, stream, seconds)
+    except (av.FFmpegError, OSError) as error:
+        raise audio_failure(error, decoding=True) from error
 
 
 CUDA_DLLS = (
@@ -175,10 +205,19 @@ def download_whisper(name, cache):
             allow_patterns=["config.json", "tokenizer.json", "vocabulary.*", "preprocessor_config.json"],
         ))
     except Exception as error:
-        raise RuntimeError("Не удалось скачать Whisper. Проверьте интернет и свободное место, затем нажмите «Распознать» ещё раз.") from error
+        cause = error
+        while cause.__cause__ is not None and not isinstance(cause, OSError):
+            cause = cause.__cause__
+        if isinstance(cause, OSError) and (cause.errno == errno.ENOSPC or getattr(cause, "winerror", None) in (39, 112)):
+            failure = Failure("WHISPER-DISK", "На диске закончилось место при скачивании Whisper. Освободите место на диске с папкой %LOCALAPPDATA% и повторите запуск.", error_detail(cause))
+        elif isinstance(cause, PermissionError):
+            failure = Failure("WHISPER-ACCESS", "Движок не может записать модель Whisper в кэш. Проверьте право записи в папку models в каталоге данных ГОВОРИ! и повторите запуск.", error_detail(cause))
+        else:
+            failure = Failure("WHISPER-DOWNLOAD", "Не удалось скачать Whisper с Hugging Face. Проверьте, открывается ли huggingface.co и есть ли место на диске с кэшем модели. Затем повторите запуск.", error_detail(error))
+        raise failure from error
 
     if not model_files_ready(location):
-        raise RuntimeError("Whisper скачался не полностью. Повторите запуск, чтобы докачать файлы.")
+        raise Failure("WHISPER-INCOMPLETE", "Whisper скачался не полностью. Нажмите «Распознать», чтобы докачать модель.", repo)
     return str(location)
 
 
@@ -186,10 +225,10 @@ def gpu_status(home, data, paths):
     try:
         driver, devices = nvidia_devices()
     except (OSError, RuntimeError) as error:
-        return dict(state="driver", reason="Не удалось запустить драйвер NVIDIA. " +
-                    (str(error) if isinstance(error, RuntimeError) else "Установите драйвер для своей видеокарты."))
+        return dict(state="driver", reason="Драйвер NVIDIA не запустился. Если у вас карта NVIDIA, установите или обновите её драйвер. Для другой видеокарты выберите OpenAI API.",
+                    detail=error_detail(error))
     if not devices:
-        return dict(state="no_device", reason="CUDA-устройство NVIDIA не обнаружено.")
+        return dict(state="no_device", reason="Драйвер не обнаружил CUDA-совместимую видеокарту NVIDIA. Проверьте «Видеоадаптеры» в диспетчере устройств или выберите OpenAI API.")
     device = max(devices, key=lambda d: (d["capability"] >= (7, 5), d["mib"], d["capability"]))
     info = dict(device, driver=driver)
     info["capability"] = ".".join(map(str, device["capability"]))
@@ -212,7 +251,20 @@ def gpu_status(home, data, paths):
         cached = model_location(home, data, info["model"]) is not None
         return dict(info, state="ready", compute=compute, cached=cached)
     except (ImportError, OSError, RuntimeError, StopIteration) as error:
-        return dict(info, state="broken", reason="CUDA-библиотеки или движок не запустились. " + (str(error) or type(error).__name__))
+        return dict(info, state="broken", reason="Движок GPU не смог загрузить библиотеки. Проверьте CUDA 12, cuDNN 9 для CUDA 12 и Microsoft Visual C++ Redistributable x64.",
+                    detail=error_detail(error))
+
+
+def gpu_failure(error, opening=False):
+    detail = error_detail(error)
+    message = detail.lower()
+    if isinstance(error, MemoryError) or "out of memory" in message or "cublas_status_alloc_failed" in message:
+        return Failure("GPU-VRAM", "Для Whisper не хватило видеопамяти. Закройте игры и другие программы, использующие GPU, и повторите запуск. Можно переключиться на OpenAI API.", detail)
+    if isinstance(error, ImportError) or any(part in message for part in ("cuda", "cudnn", "cublas", ".dll")):
+        return Failure("GPU-CUDA", "Сбой в движке NVIDIA. Откройте «Настроить GPU» и нажмите «Проверить снова». Если библиотеки уже найдены, проверьте их версии и обновите драйвер NVIDIA.", detail)
+    if opening:
+        return Failure("WHISPER-LOAD", "Движок не смог открыть модель Whisper. Проверьте доступ к сохранённым файлам модели. Если при загрузке был сбой, переместите папку этой модели, чтобы ГОВОРИ! скачало её заново.", detail)
+    return Failure("GPU-TRANSCRIBE", "Whisper прервал распознавание на видеокарте. Повторите запуск. Если ошибка повторится, скопируйте диагностику или попробуйте OpenAI API.", detail)
 
 
 @contextmanager
@@ -221,18 +273,26 @@ def gpu_engine(job):
     paths = cuda_library_paths(home, data)
     status = gpu_status(home, data, paths)
     if status["state"] != "ready":
-        raise RuntimeError(status["reason"])
+        codes = dict(driver="GPU-DRIVER", no_device="GPU-NO-DEVICE", unsupported="GPU-UNSUPPORTED",
+                     missing="GPU-LIBRARIES", broken="GPU-CUDA")
+        raise Failure(codes[status["state"]], status["reason"], status.get("detail"))
     name = status["model"]
     model_source = model_location(home, data, name)
     if model_source is None:
         model_source = download_whisper(name, Path(data) / "models")
     emit("stage", status=f"Открываю Whisper {name} на GPU…")
-    with cuda_libraries(paths):
-        from faster_whisper import BatchedInferencePipeline, WhisperModel
+    opening = True
+    try:
+        with cuda_libraries(paths):
+            from faster_whisper import BatchedInferencePipeline, WhisperModel
 
-        model = WhisperModel(model_source, device="cuda", device_index=status["index"],
-                             compute_type=status["compute"], local_files_only=True)
-        yield BatchedInferencePipeline(model=model), 16 if status["mib"] >= 12288 else 4, name
+            model = WhisperModel(model_source, device="cuda", device_index=status["index"],
+                                 compute_type=status["compute"], local_files_only=True)
+            pipeline = BatchedInferencePipeline(model=model)
+            opening = False
+            yield pipeline, 16 if status["mib"] >= 12288 else 4, name
+    except (ImportError, OSError, RuntimeError, ValueError, MemoryError) as error:
+        raise gpu_failure(error, opening) from error
 
 
 def gpu_text(pipeline, audio, language, offset, batch_size):
@@ -265,31 +325,51 @@ def api_text(client, audio, language, model):
         try:
             response = client.post(API_URL, data=fields,
                                    files={"file": ("audio.wav", wav, "audio/wav")})
-        except httpx.ConnectError as error:
-            raise RuntimeError("Не удалось подключиться к OpenAI. Проверьте подключение к сети.") from error
         except httpx.TimeoutException as error:
-            raise RuntimeError("OpenAI не ответил вовремя. Можно повторить задание.") from error
-        if response.is_success:
-            payload = response.json()
-            usage = payload.get("usage") or {}
-            billed = usage.get("seconds") if usage.get("type") == "duration" else None
-            return payload["text"].strip(), billed if isinstance(billed, (int, float)) else len(audio) / RATE
+            raise Failure("OPENAI-TIMEOUT", "Обмен с OpenAI занял слишком много времени. Проверьте соединение и повторите задание.", error_detail(error)) from error
+        except httpx.RequestError as error:
+            raise Failure("OPENAI-NETWORK", "Не удалось обменяться данными с OpenAI. Проверьте интернет, DNS и прокси, если он настроен.", error_detail(error)) from error
         status = response.status_code
+        request_id = response.headers.get("x-request-id")
+        detail = f"HTTP {status} · {model}" + (f" · Request ID {request_id}" if request_id else "")
+        if response.is_success:
+            try:
+                payload = response.json()
+                if not isinstance(payload, dict) or not isinstance(payload.get("text"), str):
+                    raise ValueError("missing text field")
+            except ValueError as error:
+                raise Failure("OPENAI-RESPONSE", "OpenAI ответил, но в ответе нет расшифровки. Повторите задание или выберите другую модель.", detail) from error
+            usage = payload.get("usage")
+            usage = usage if isinstance(usage, dict) else {}
+            billed = usage.get("seconds") if usage.get("type") == "duration" else None
+            valid_duration = isinstance(billed, (int, float)) and not isinstance(billed, bool) and 0 <= billed < math.inf
+            return payload["text"].strip(), billed if valid_duration else len(audio) / RATE
         try:
-            code = response.json().get("error", {}).get("code")
+            body = response.json()
         except ValueError:
-            code = None
-        if status == 401:
-            raise RuntimeError("OpenAI отклонил ключ. Проверьте его в настройках приложения.")
-        if status == 403:
-            raise RuntimeError("OpenAI отказал в доступе. Проверьте права ключа и проекта.")
-        if status == 404:
-            raise RuntimeError("Модель недоступна. Обновите список моделей в настройках.")
+            body = None
+        entry = body.get("error") if isinstance(body, dict) else None
+        code = entry.get("code") if isinstance(entry, dict) else None
+        if isinstance(code, str):
+            detail += f" · {code}"
         if code == "insufficient_quota":
-            raise RuntimeError("У проекта OpenAI исчерпана квота. Проверьте биллинг и лимиты.")
-        if status not in (429, 500, 502, 503, 504) or attempt == 2:
-            raise RuntimeError(f"OpenAI вернул ошибку HTTP {status}.")
-        time.sleep(2 ** attempt)
+            raise Failure("OPENAI-QUOTA", "OpenAI сообщает, что квота исчерпана. Проверьте баланс и лимиты API-проекта.", detail)
+        if code == "unsupported_country_region_territory":
+            raise Failure("OPENAI-REGION", "OpenAI сообщил об ограничении доступа для региона. Проверьте список поддерживаемых стран OpenAI API или выберите NVIDIA GPU.", detail)
+        if status in (429, 500, 502, 503, 504) and attempt < 2:
+            time.sleep(2 ** attempt)
+            continue
+        actions = {
+            400: "OpenAI отклонил параметры или аудио. Проверьте запись и выбранный язык или попробуйте другую модель.",
+            401: "OpenAI отклонил ключ. Вставьте действующий ключ проекта в настройках.",
+            403: "OpenAI отказал в доступе к распознаванию. Проверьте разрешения ключа и проекта.",
+            404: "Выбранная модель недоступна. Обновите список моделей и выберите другую.",
+            413: "OpenAI отклонил размер отправленной части аудио. Попробуйте запись меньшего размера или режим NVIDIA GPU.",
+            429: "Превышена частота запросов OpenAI. Подождите немного и повторите задание.",
+        }
+        message = actions.get(status, "Сбой на стороне OpenAI. Проверьте status.openai.com и повторите задание позже."
+                              if status >= 500 else "OpenAI отклонил запрос. Скопируйте код HTTP и Request ID для поиска или обращения в поддержку.")
+        raise Failure(f"OPENAI-{status}", message, detail)
 
 
 def run(job):
@@ -298,11 +378,18 @@ def run(job):
         emit("done")
         return
 
-    import av
+    try:
+        import av
+    except (ImportError, OSError) as error:
+        raise Failure("ENGINE-MEDIA", "Не загрузился компонент чтения аудио и видео. Проверьте Microsoft Visual C++ Redistributable x64. При необходимости переустановите ГОВОРИ! или распакуйте Portable целиком.", error_detail(error)) from error
 
-    with av.open(job["path"]) as container:
+    try:
+        container = av.open(job["path"])
+    except (av.FFmpegError, OSError) as error:
+        raise audio_failure(error) from error
+    with container:
         if not container.streams.audio:
-            raise RuntimeError("В файле нет звуковой дорожки.")
+            raise Failure("AUDIO-NO-TRACK", "В файле нет звуковой дорожки. Выберите запись со звуком или заново экспортируйте видео вместе с аудио.")
         stream = container.streams.audio[0]
         duration = (float(stream.duration * stream.time_base)
                     if stream.duration and stream.time_base else (container.duration or 0) / av.time_base)
@@ -338,7 +425,7 @@ def transcribe(container, stream, duration, language, pipeline=None, client=None
             emit("text", value=text)
         emit("progress", value=min(99, int(end * 100 / duration)) if duration > 0 else -1)
     if not processed:
-        raise RuntimeError("Звуковая дорожка пуста.")
+        raise Failure("AUDIO-EMPTY", "В звуковой дорожке нет аудиоданных. Проверьте, что запись воспроизводится и слышна.")
     emit("done", billedSeconds=billed, model=model)
 
 
@@ -346,5 +433,7 @@ if __name__ == "__main__":
     try:
         run(json.loads(sys.stdin.readline()))
     except Exception as error:
-        emit("error", value=str(error) or type(error).__name__)
+        failure = error if isinstance(error, Failure) else Failure(
+            "ENGINE-UNEXPECTED", "Движок прервал работу. Повторите задание. Если сбой повторится, скопируйте диагностику для поиска.", error_detail(error))
+        emit("error", value=str(failure))
         sys.exit(1)

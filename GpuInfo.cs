@@ -5,7 +5,7 @@ namespace Govori
 {
     internal sealed class GpuInfo
     {
-        internal readonly string State, Name, Capability, Model, Reason;
+        internal readonly string State, Name, Capability, Model, Reason, Failure;
         internal readonly bool Cached;
         internal readonly int VideoMemory, Driver;
 
@@ -16,12 +16,14 @@ namespace Govori
             Capability = Read(record, "capability");
             Model = Read(record, "model");
             Reason = Read(record, "reason");
+            if (!Ready) Failure = new Diagnostic("GPU-" + (State ?? "PROBE").Replace('_', '-').ToUpperInvariant(),
+                Reason ?? "Не удалось проверить состояние видеокарты.", Read(record, "detail")).Message;
             Int32.TryParse(Read(record, "mib"), out VideoMemory);
             Int32.TryParse(Read(record, "driver"), out Driver);
             Boolean.TryParse(Read(record, "cached"), out Cached);
         }
 
-        internal GpuInfo(string reason) { State = "error"; Reason = reason; }
+        internal GpuInfo(string failure) { State = "error"; Reason = Diagnostic.Summary(failure); Failure = failure; }
         internal bool Ready { get { return State == "ready"; } }
 
         internal string ButtonLabel
