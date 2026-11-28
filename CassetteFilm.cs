@@ -10,6 +10,7 @@ namespace Govori
         internal const int Frames = 52;
         internal const int Fps = 12;
         private int frame = -1;
+        private double stageLeft, stageRight = 390;
 
         private static readonly Brush Ink = ColorBrush("#181715");
         private static readonly Brush Cream = ColorBrush("#FFF4DB");
@@ -107,11 +108,19 @@ namespace Govori
             Key(42, 181,109,-8,1,1,Face.Grin, 87,147,Glove.Closed, 288,101,Glove.Closed, 139,219,241,219, 290,76,64,-19),
             Key(44, 185,114,-3,1.02,.96,Face.Grin, 89,148,Glove.Closed, 299,112,Glove.Palm, 141,219,244,219, 339,113,61,19),
             Key(47, 192,121,1,1.01,.95,Face.Blink, 94,129,Glove.Closed, 297,143,Glove.Closed, 145,219,245,219, 370,173,57,54),
-            Key(50, 198,117,-5,1,1,Face.Listen, 97,93,Glove.Palm, 291,144,Glove.Closed, 148,219,245,219),
+            Key(50, 198,117,-5,1,1,Face.Listen, 97,93,Glove.Palm, 291,144,Glove.Closed, 148,219,245,219, 445,190,57,64),
             Key(52, 198,117,-5,1,1,Face.Listen, 97,93,Glove.Palm, 291,144,Glove.Closed, 148,219,245,219)
         };
 
-        internal CassetteFilm() { Width = 390; Height = 255; ClipToBounds = true; }
+        internal CassetteFilm() { Width = 390; Height = 255; }
+
+        internal void SetStageEdges(double left, double right)
+        {
+            if (Math.Abs(stageLeft - left) < .1 && Math.Abs(stageRight - right) < .1) return;
+            stageLeft = left;
+            stageRight = right;
+            InvalidateVisual();
+        }
 
         internal void SetFrame(int value)
         {
@@ -145,7 +154,11 @@ namespace Govori
             DrawBody(draw);
             DrawFace(draw, pose.Expression, tick >= 26 && tick <= 46);
             draw.Pop();
-            if (tick >= 34 && tick <= 47) DrawPaper(draw, pose);
+            if (tick >= 34 && tick < 50)
+            {
+                double exit = Math.Max(0, (tick - 42) / 8.0);
+                DrawPaper(draw, pose, Math.Max(0, stageRight - 390) * exit);
+            }
             DrawHand(draw, leftHand, pose.LeftHand);
             DrawHand(draw, HandTransform(pose.Right, false, tick >= 33 && tick <= 43 ? -22 : 9), pose.RightHand);
             if (tick >= 10 && tick <= 13) draw.DrawGeometry(null, Detail, CatchBurst);
@@ -303,7 +316,7 @@ namespace Govori
             draw.Pop();
         }
 
-        private static void DrawTape(DrawingContext draw, int tick, Matrix hand)
+        private void DrawTape(DrawingContext draw, int tick, Matrix hand)
         {
             if (tick < 5 || tick > 22) return;
             // Meet the fingers at the end of the approach, then stay pinned there during the pull.
@@ -316,7 +329,8 @@ namespace Govori
                 tip = Mix(P(15, 118), tip, approach);
                 tip.Y -= Math.Sin(approach * Math.PI) * 31;
             }
-            double tail = tick < 13 ? -14 : Math.Min(tip.X - 11, Mix(-14, 123, (tick - 13) / 9.0));
+            double entry = Math.Min(-14, stageLeft - 10);
+            double tail = tick < 13 ? entry : Math.Min(tip.X - 11, Mix(entry, 123, (tick - 13) / 9.0));
             double wave = tick >= 16 ? (22 - tick) * 2.5 : 32;
             double span = tip.X - tail;
             double tailHeight = 135 + wave * .3;
@@ -327,13 +341,13 @@ namespace Govori
             draw.DrawGeometry(null, TapeFill, ribbon);
         }
 
-        private static void DrawPaper(DrawingContext draw, Pose pose)
+        private static void DrawPaper(DrawingContext draw, Pose pose, double offset = 0)
         {
             double w = pose.PaperWidth;
             if (w < 4) return;
             var m = Matrix.Identity;
             m.Rotate(pose.PaperAngle);
-            m.Translate(pose.Paper.X, pose.Paper.Y);
+            m.Translate(pose.Paper.X + offset, pose.Paper.Y);
             draw.PushTransform(new MatrixTransform(m));
             var page = new StreamGeometry();
             using (StreamGeometryContext c = page.Open())

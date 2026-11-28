@@ -24,7 +24,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("ГОВОРИ!")]
 [assembly: AssemblyDescription("Расшифровка аудио и видео")]
-[assembly: AssemblyFileVersion("1.2.1.0")]
+[assembly: AssemblyFileVersion("1.2.2.0")]
 
 namespace Govori
 {
@@ -431,8 +431,7 @@ namespace Govori
             Get<TextBlock>("HeroStatus").Text = "РАСПОЗНАЮ РЕЧЬ";
             if (SystemParameters.ClientAreaAnimation)
             {
-                film.SetFrame(0);
-                Get<ContentControl>("MascotHost").Content = filmView;
+                ShowFilmFrame(0);
                 motionTime.Restart();
                 animation.Start();
             }
@@ -538,13 +537,31 @@ namespace Govori
         private void Animate()
         {
             int frame = (int)(motionTime.Elapsed.TotalSeconds * CassetteFilm.Fps);
-            film.SetFrame(frame);
+            if (motionTime.IsRunning) ShowFilmFrame(frame);
             for (int index = 0; index < bars.Count; index++)
             {
                 Rectangle bar = bars[index];
                 bar.Height = motionTime.IsRunning ? 4 + (WaveHeights[index] - 3) * Math.Abs(Math.Sin(frame * .61 + index * .75)) : WaveHeights[index];
                 Canvas.SetTop(bar, (30 - bar.Height) / 2);
             }
+        }
+
+        internal void ShowFilmFrame(int frame)
+        {
+            var host = Get<ContentControl>("MascotHost");
+            if (host.Content != filmView) host.Content = filmView;
+
+            var stage = Get<Grid>("MascotStage");
+            if (film.IsDescendantOf(stage))
+            {
+                GeneralTransform toFilm = stage.TransformToDescendant(film);
+                if (toFilm != null)
+                {
+                    Rect bounds = toFilm.TransformBounds(new Rect(stage.RenderSize));
+                    film.SetStageEdges(bounds.Left, bounds.Right);
+                }
+            }
+            film.SetFrame(frame);
         }
 
         private string OpenAiKey()
