@@ -1,0 +1,8 @@
+<Viewbox xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Stretch="Uniform">
+    <Canvas Width="64" Height="64">
+        <Rectangle Canvas.Left="2" Canvas.Top="2" Width="60" Height="60" Fill="#DAF85A" Stroke="#181715" StrokeThickness="4" RadiusX="11" RadiusY="11"/>
+        <Path Fill="#181715" Data="M13,19 C15,16 19,16 22,18 L29,22 C32,24 32,31 29,35 C26,39 20,40 16,36 C13,33 12,29 13,26 L21,25 L13,22 Z"/>
+        <Path Fill="#181715" Data="M34,24 C36,19 43,13 47,14 C52,14 54,20 54,25 C54,32 50,37 44,37 C39,37 36,34 35,31 L44,27 L34,27 Z"/>
+        <Path Fill="#181715" Data="M16,42 C23,45 33,46 42,42 C45,41 48,39 51,37 C49,46 42,52 33,53 C26,53 19,49 16,42 Z"/>
+    </Canvas>
+</Viewbox>
