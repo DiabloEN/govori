@@ -16,7 +16,12 @@
         <Path Fill="#FFF2D9" Stroke="#181715" StrokeThickness="2.5" Data="M93,221 C110,229 134,223 149,216 C150,222 146,227 141,228 C123,235 98,234 93,225 Z M233,213 C250,222 269,223 282,215 C283,221 282,226 270,228 C257,230 242,227 235,224 C232,222 231,218 233,213 Z" />
         <Path Stroke="#181715" StrokeThickness="2.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M115,210 L119,215 M124,208 L128,213 M254,207 L250,212 M262,205 L258,211" />
         <Canvas x:Name="IdleBody" Width="390" Height="255">
-            <Canvas.RenderTransform><TranslateTransform/></Canvas.RenderTransform>
+            <Canvas.RenderTransform>
+                <TransformGroup>
+                    <RotateTransform CenterX="190" CenterY="167" />
+                    <TranslateTransform />
+                </TransformGroup>
+            </Canvas.RenderTransform>
             <Path Stroke="#181715" StrokeThickness="11" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M108,109 C81,100 63,119 70,140 C75,154 87,165 104,161 M272,94 C298,91 315,108 308,130 C302,146 287,154 266,151" />
             <Path Fill="#181715" Data="M111,66 L255,55 C271,54 280,63 281,77 L288,151 C289,165 282,174 266,177 L123,190 C108,191 98,183 97,170 L91,89 C90,76 97,67 111,66 Z" />
             <Path Fill="#E978A0" Stroke="#181715" StrokeThickness="5.8" Data="M110,58 Q178,53 251,47 C267,46 275,56 276,70 Q278,101 283,145 C285,160 275,167 260,169 L119,181 C104,183 96,175 95,160 L89,81 C88,68 96,59 110,58 Z" />

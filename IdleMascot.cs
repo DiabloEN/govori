@@ -12,8 +12,9 @@ namespace Govori
     {
         private readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
         private readonly Stopwatch sinceInput = new Stopwatch();
-        private readonly Stopwatch idleTime = new Stopwatch();
-        private readonly TranslateTransform leftPupil, rightPupil, brows, body;
+        private readonly TranslateTransform leftPupil, rightPupil, brows, bodyShift;
+        private readonly TransformGroup body;
+        private readonly RotateTransform bodyLean;
         private readonly FrameworkElement grin, whistle, notes, firstNote, secondNote;
         private readonly BezierSegment leftBend = new BezierSegment { Point3 = new Point(135, 212), IsStroked = true };
         private readonly BezierSegment rightBend = new BezierSegment { Point3 = new Point(249, 208), IsStroked = true };
@@ -36,14 +37,16 @@ namespace Govori
             notes = Element("IdleNotes");
             firstNote = Element("IdleFirstNote");
             secondNote = Element("IdleSecondNote");
-            body = (TranslateTransform)Element("IdleBody").RenderTransform;
+            body = (TransformGroup)Element("IdleBody").RenderTransform;
+            bodyLean = (RotateTransform)body.Children[0];
+            bodyShift = (TranslateTransform)body.Children[1];
             leftLeg.Segments.Add(leftBend);
             rightLeg.Segments.Add(rightBend);
             ((Path)Element("IdleLegs")).Data = new PathGeometry(new[] { leftLeg, rightLeg });
-            UpdateSpring(0);
+            UpdatePose(-1);
             timer.Tick += (s, e) =>
             {
-                if (View.IsVisible) Update(sinceInput.Elapsed.TotalSeconds, idleTime.Elapsed.TotalSeconds);
+                if (View.IsVisible) Update(sinceInput.Elapsed.TotalSeconds);
             };
         }
 
@@ -53,8 +56,6 @@ namespace Govori
         internal void Resume(Point? position)
         {
             if (!SystemParameters.ClientAreaAnimation) return;
-            idleTime.Restart();
-            UpdateSpring(0);
             PointAt(position);
             timer.Start();
         }
@@ -62,7 +63,6 @@ namespace Govori
         internal void Pause()
         {
             timer.Stop();
-            idleTime.Stop();
             ShowWhistle(-1);
         }
 
@@ -71,34 +71,47 @@ namespace Govori
             if (!SystemParameters.ClientAreaAnimation) return;
             sinceInput.Restart();
             pointer = point;
-            LookAtPointer();
-            ShowWhistle(point.HasValue ? -1 : 0);
+            Update(0);
         }
 
-        internal void Update(double secondsSinceInput, double secondsInIdle)
+        internal void Update(double secondsSinceInput)
         {
-            UpdateSpring(secondsInIdle);
+            double whistleTime = pointer.HasValue ? secondsSinceInput - 2 : secondsSinceInput;
+            UpdatePose(whistleTime);
             LookAtPointer();
-            ShowWhistle(pointer.HasValue ? secondsSinceInput - 2 : secondsSinceInput);
+            ShowWhistle(whistleTime);
         }
 
-        private void UpdateSpring(double seconds)
+        private void UpdatePose(double whistleTime)
         {
-            double dip = (1 - Math.Cos(seconds * 2 * Math.PI * .82)) / 2;
+            bool whistling = whistleTime >= 0;
+            double dip = whistling ? (1 - Math.Cos(whistleTime * 2 * Math.PI * .82)) / 2 : 0;
             double bend = .4 + .42 * dip;
-            double drop = 3.5 * dip;
-            body.Y = drop;
-            leftLeg.StartPoint = new Point(151, 171 + drop);
-            rightLeg.StartPoint = new Point(229, 167 + drop);
-            leftBend.Point1 = new Point(160 - 9 * bend, 194 + drop * .55);
-            rightBend.Point1 = new Point(230 + 9 * bend, 193 + drop * .55);
-            leftBend.Point2 = new Point(134 - 5 * bend, 192 + drop * .33);
-            rightBend.Point2 = new Point(257 + 5 * bend, 189 + drop * .33);
+            bodyShift.Y = 3.5 * dip;
+            bodyLean.Angle = whistling ? 0 : PointerLean();
+
+            var leftHip = new Point(151, 171);
+            var rightHip = new Point(229, 167);
+            leftLeg.StartPoint = body.Transform(leftHip);
+            rightLeg.StartPoint = body.Transform(rightHip);
+            Vector leftShift = leftLeg.StartPoint - leftHip;
+            Vector rightShift = rightLeg.StartPoint - rightHip;
+            leftBend.Point1 = new Point(160 - 9 * bend, 194) + leftShift * .55;
+            rightBend.Point1 = new Point(230 + 9 * bend, 193) + rightShift * .55;
+            leftBend.Point2 = new Point(134 - 5 * bend, 192) + leftShift * .33;
+            rightBend.Point2 = new Point(257 + 5 * bend, 189) + rightShift * .33;
+        }
+
+        private double PointerLean()
+        {
+            if (!pointer.HasValue) return 0;
+            Vector direction = pointer.Value - new Point(190, 110);
+            return 5 * direction.X / Math.Max(100, direction.Length);
         }
 
         private void LookAtPointer()
         {
-            Point? point = pointer.HasValue ? new Point(pointer.Value.X, pointer.Value.Y - body.Y) : (Point?)null;
+            Point? point = pointer.HasValue ? (Point?)body.Inverse.Transform(pointer.Value) : null;
             Aim(leftPupil, point, new Point(152, 105));
             Aim(rightPupil, point, new Point(204, 100));
             brows.Y = point.HasValue && new Rect(0, 0, Art.Width, Art.Height).Contains(point.Value) ? -3.5 : 0;
