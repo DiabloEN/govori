@@ -137,7 +137,8 @@ namespace Govori
             Limb(draw, Leg, matrix.Transform(P(43, 41)), pose.RightFoot, 27, -14);
             DrawShoe(draw, pose.LeftFoot, true, tick == 23 ? -34 : -6);
             DrawShoe(draw, pose.RightFoot, false, tick == 23 ? 29 : 5);
-            DrawTape(draw, tick, pose.Left);
+            Matrix leftHand = HandTransform(pose.Left, true, tick < 9 ? -28 : -12);
+            DrawTape(draw, tick, leftHand);
             Limb(draw, Arm, matrix.Transform(P(-77, -5)), pose.Left, -35, (tick <= 6 || tick == 23) ? 8 : 19);
             Limb(draw, Arm, matrix.Transform(P(73, -12)), pose.Right, 37, 19);
             draw.PushTransform(new MatrixTransform(matrix));
@@ -145,8 +146,8 @@ namespace Govori
             DrawFace(draw, pose.Expression, tick >= 26 && tick <= 46);
             draw.Pop();
             if (tick >= 34 && tick <= 47) DrawPaper(draw, pose);
-            DrawHand(draw, pose.Left, pose.LeftHand, true, tick < 9 ? -28 : -12);
-            DrawHand(draw, pose.Right, pose.RightHand, false, tick >= 33 && tick <= 43 ? -22 : 9);
+            DrawHand(draw, leftHand, pose.LeftHand);
+            DrawHand(draw, HandTransform(pose.Right, false, tick >= 33 && tick <= 43 ? -22 : 9), pose.RightHand);
             if (tick >= 10 && tick <= 13) draw.DrawGeometry(null, Detail, CatchBurst);
             if (tick == 23 || tick == 24) draw.DrawGeometry(null, Detail, SnapBurst);
             if (tick >= 34 && tick <= 37) draw.DrawGeometry(null, Detail, PaperBurst);
@@ -209,13 +210,18 @@ namespace Govori
             draw.Pop();
         }
 
-        private static void DrawHand(DrawingContext draw, Point hand, Glove action, bool left, double angle)
+        private static Matrix HandTransform(Point hand, bool left, double angle)
         {
             var matrix = Matrix.Identity;
             if (left) matrix.Scale(-1, 1);
             matrix.Rotate(angle);
             matrix.Translate(hand.X, hand.Y);
-            draw.PushTransform(new MatrixTransform(matrix));
+            return matrix;
+        }
+
+        private static void DrawHand(DrawingContext draw, Matrix hand, Glove action)
+        {
+            draw.PushTransform(new MatrixTransform(hand));
             draw.DrawGeometry(Cream, Detail, action == Glove.Palm ? PalmGlove : action == Glove.Open ? OpenGlove : ClosedGlove);
             draw.DrawGeometry(null, Fine, action == Glove.Closed
                 ? Path("M-11,0 Q-6,6 2,4 M-3,-9 Q2,-5 2,1 M7,-11 Q12,-6 11,0")
@@ -297,15 +303,26 @@ namespace Govori
             draw.Pop();
         }
 
-        private static void DrawTape(DrawingContext draw, int tick, Point grip)
+        private static void DrawTape(DrawingContext draw, int tick, Matrix hand)
         {
             if (tick < 5 || tick > 22) return;
-            double approach = Math.Min(1, (tick - 5) / 6.0);
-            Point tip = tick >= 11 ? grip : P(15 + approach * 48, 118 - Math.Sin(approach * 3) * 31);
-            double tail = tick < 13 ? -14 : Mix(-14, 123, (tick - 13) / 9.0);
+            // Meet the fingers at the end of the approach, then stay pinned there during the pull.
+            Point fingers = P(9, -4);
+            Matrix catchHand = tick < 10 ? HandTransform(Sample(10).Left, true, -12) : hand;
+            Point tip = catchHand.Transform(fingers);
+            if (tick < 10)
+            {
+                double approach = (tick - 5) / 5.0;
+                tip = Mix(P(15, 118), tip, approach);
+                tip.Y -= Math.Sin(approach * Math.PI) * 31;
+            }
+            double tail = tick < 13 ? -14 : Math.Min(tip.X - 11, Mix(-14, 123, (tick - 13) / 9.0));
             double wave = tick >= 16 ? (22 - tick) * 2.5 : 32;
-            Geometry ribbon = Curve(P(tail, 135 + wave * .3), P(tip.X - 54, 164 + wave),
-                P(tip.X - 31, tip.Y - wave * 1.9), tip);
+            double span = tip.X - tail;
+            double tailHeight = 135 + wave * .3;
+            Geometry ribbon = Curve(P(tail, tailHeight),
+                P(tip.X - Math.Min(54, span * .78), Math.Min(164 + wave, tailHeight + span * .6)),
+                P(tip.X - Math.Min(31, span * .47), tip.Y - wave * 1.9), tip);
             draw.DrawGeometry(null, TapeEdge, ribbon);
             draw.DrawGeometry(null, TapeFill, ribbon);
         }
