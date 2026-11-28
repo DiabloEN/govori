@@ -11,12 +11,13 @@
         <Path Fill="#FFF2D9" Stroke="#181715" StrokeThickness="2.6" StrokeLineJoin="Round" Data="M325,20 L329,33 L341,37 L329,41 L325,54 L320,41 L308,37 L321,33 Z M356,170 L359,180 L369,182 L360,187 L357,197 L353,187 L343,184 L353,180 Z" />
         <Path Stroke="#181715" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M31,126 L51,131 M34,148 L53,144 M50,166 L60,155" />
         <Ellipse Canvas.Left="87" Canvas.Top="220" Width="228" Height="19" Fill="#342D3A" Opacity=".32" />
-        <Canvas Width="390" Height="255">
-            <Path Stroke="#181715" StrokeThickness="12" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M151,171 C160,194 134,192 135,212 M229,167 C230,193 257,189 249,208" />
+        <Path x:Name="IdleLegs" Stroke="#181715" StrokeThickness="12" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+        <Path Fill="#B96549" Stroke="#181715" StrokeThickness="4.3" StrokeLineJoin="Round" Data="M132,202 C122,204 125,209 116,207 C99,202 87,211 91,222 C94,233 120,236 144,227 C154,223 153,213 148,205 C143,207 138,206 132,202 Z M241,200 C247,201 248,207 254,206 C274,197 289,208 282,222 C277,232 252,231 235,224 C227,219 228,209 234,203 C237,205 239,203 241,200 Z" />
+        <Path Fill="#FFF2D9" Stroke="#181715" StrokeThickness="2.5" Data="M93,221 C110,229 134,223 149,216 C150,222 146,227 141,228 C123,235 98,234 93,225 Z M233,213 C250,222 269,223 282,215 C283,221 282,226 270,228 C257,230 242,227 235,224 C232,222 231,218 233,213 Z" />
+        <Path Stroke="#181715" StrokeThickness="2.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M115,210 L119,215 M124,208 L128,213 M254,207 L250,212 M262,205 L258,211" />
+        <Canvas x:Name="IdleBody" Width="390" Height="255">
+            <Canvas.RenderTransform><TranslateTransform/></Canvas.RenderTransform>
             <Path Stroke="#181715" StrokeThickness="11" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M108,109 C81,100 63,119 70,140 C75,154 87,165 104,161 M272,94 C298,91 315,108 308,130 C302,146 287,154 266,151" />
-            <Path Fill="#B96549" Stroke="#181715" StrokeThickness="4.3" StrokeLineJoin="Round" Data="M132,202 C122,204 125,209 116,207 C99,202 87,211 91,222 C94,233 120,236 144,227 C154,223 153,213 148,205 C143,207 138,206 132,202 Z M241,200 C247,201 248,207 254,206 C274,197 289,208 282,222 C277,232 252,231 235,224 C227,219 228,209 234,203 C237,205 239,203 241,200 Z" />
-            <Path Fill="#FFF2D9" Stroke="#181715" StrokeThickness="2.5" Data="M93,221 C110,229 134,223 149,216 C150,222 146,227 141,228 C123,235 98,234 93,225 Z M233,213 C250,222 269,223 282,215 C283,221 282,226 270,228 C257,230 242,227 235,224 C232,222 231,218 233,213 Z" />
-            <Path Stroke="#181715" StrokeThickness="2.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M115,210 L119,215 M124,208 L128,213 M254,207 L250,212 M262,205 L258,211" />
             <Path Fill="#181715" Data="M111,66 L255,55 C271,54 280,63 281,77 L288,151 C289,165 282,174 266,177 L123,190 C108,191 98,183 97,170 L91,89 C90,76 97,67 111,66 Z" />
             <Path Fill="#E978A0" Stroke="#181715" StrokeThickness="5.8" Data="M110,58 Q178,53 251,47 C267,46 275,56 276,70 Q278,101 283,145 C285,160 275,167 260,169 L119,181 C104,183 96,175 95,160 L89,81 C88,68 96,59 110,58 Z" />
             <Path Stroke="#FFF2D9" StrokeThickness="2.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M102,72 Q105,65 120,65 L172,61 M246,54 Q263,51 268,63" />
@@ -54,8 +55,12 @@
             <Path Fill="#181715" Data="M100,75 A2,2 0 1 0 104,75 A2,2 0 1 0 100,75 M265,151 A2,2 0 1 0 269,151 A2,2 0 1 0 265,151" />
         </Canvas>
         <Canvas x:Name="IdleNotes" Width="390" Height="255" Visibility="Collapsed">
-            <Canvas.RenderTransform><TranslateTransform/></Canvas.RenderTransform>
-            <Path Fill="#181715" Data="M315,115 L315,94 L332,90 L332,110 C332,115 328,118 323,117 C318,116 319,108 327,108 L327,98 L320,100 L320,115 C320,120 316,123 311,122 C306,121 307,115 315,115 Z M343,92 L343,75 L355,72 L355,77 L347,79 L347,93 C347,97 344,99 341,98 C337,97 338,93 343,92 Z" />
+            <Path x:Name="IdleFirstNote" Fill="#181715" Data="M315,115 L315,94 L332,90 L332,110 C332,115 328,118 323,117 C318,116 319,108 327,108 L327,98 L320,100 L320,115 C320,120 316,123 311,122 C306,121 307,115 315,115 Z">
+                <Path.RenderTransform><TranslateTransform/></Path.RenderTransform>
+            </Path>
+            <Path x:Name="IdleSecondNote" Fill="#181715" Data="M343,92 L343,75 L355,72 L355,77 L347,79 L347,93 C347,97 344,99 341,98 C337,97 338,93 343,92 Z">
+                <Path.RenderTransform><TranslateTransform/></Path.RenderTransform>
+            </Path>
         </Canvas>
         <Grid Canvas.Left="303" Canvas.Top="206" Width="65" Height="29" RenderTransformOrigin=".5,.5">
             <Grid.RenderTransform><RotateTransform Angle="-9" /></Grid.RenderTransform>

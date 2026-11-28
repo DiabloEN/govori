@@ -1,14 +1,13 @@
-# <img src="Govori-logo.svg" alt="" width="48" height="48" valign="middle"> ГОВОРИ!
+# <img src="Govori-logo.svg" alt="" width="24" height="24" valign="middle"> ГОВОРИ!
 
 ГОВОРИ! расшифровывает аудио и видео на Windows x64. Перетащите файлы в окно, выберите движок и нажмите **Распознать**. На вкладке **Готовые** можно открыть, скопировать, сохранить или удалить TXT.
 
 ## Скачать и запустить
 
-[![Скачать ГОВОРИ! для Windows](assets/download-windows.svg)](https://github.com/DiabloEN/govori/releases/latest/download/Govori-Setup.exe)
+[![Скачать для Windows x64](assets/download-windows.svg)](https://github.com/DiabloEN/govori/releases/latest/download/Govori.exe)
+[![Скачать Portable для Windows x64](assets/download-portable.svg)](https://github.com/DiabloEN/govori/releases/latest/download/Govori-Windows-x64.zip)
 
-Откройте `Govori-Setup.exe`, нажмите **Установить**, затем **Завершить**, чтобы запустить приложение. Среда запуска входит в установщик. Программа устанавливается в `%LOCALAPPDATA%\Programs\Govori` и появляется в меню «Пуск».
-
-Для запуска из своей папки скачайте [переносимый ZIP](https://github.com/DiabloEN/govori/releases/latest/download/Govori-Windows-x64.zip), распакуйте его целиком и откройте `Govori.exe`.
+Откройте `Govori.exe` для запуска.
 
 Если импорт движка на новой системе сообщает об отсутствующей системной DLL, установите [Microsoft Visual C++ Redistributable x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
 

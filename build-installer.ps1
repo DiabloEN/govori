@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $Package = (Resolve-Path -LiteralPath $Package).Path
 $exe = Get-Item -LiteralPath (Join-Path $Package 'Govori.exe')
-foreach ($item in @('runtime\python.exe', 'README.md', 'LICENSE', 'Govori-logo.svg', 'assets\download-windows.svg')) {
+foreach ($item in @('runtime\python.exe', 'README.md', 'LICENSE', 'Govori-logo.svg', 'assets\download-windows.svg', 'assets\download-portable.svg')) {
     if (!(Test-Path -LiteralPath (Join-Path $Package $item) -PathType Leaf)) { throw "Missing package file: $item" }
 }
 $version = [Version]$exe.VersionInfo.FileVersion

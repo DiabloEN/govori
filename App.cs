@@ -24,7 +24,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("ГОВОРИ!")]
 [assembly: AssemblyDescription("Расшифровка аудио и видео")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.1.0")]
 
 namespace Govori
 {
@@ -145,7 +145,7 @@ namespace Govori
             Get<RadioButton>("GpuMode").Checked += (s, e) => RefreshMode();
             Get<RadioButton>("ApiMode").Checked += async (s, e) => { RefreshMode(); if (!cloudLoaded) await ReloadModels(false); };
             Get<Button>("GpuSetup").Click += async (s, e) => ShowGpu(await EnsureGpu());
-            Window.Loaded += async (s, e) => { idleMascot.Resume(); await EnsureGpu(); };
+            Window.Loaded += async (s, e) => { ResumeIdle(); await EnsureGpu(); };
             Get<ComboBox>("ApiModels").SelectionChanged += (s, e) => Refresh();
             Get<ListBox>("JobsList").SelectionChanged += (s, e) => Refresh();
             Get<ListBox>("JobsList").MouseDoubleClick += (s, e) => { if (!IsQueue && HasText(Selected)) ViewText(); };
@@ -522,7 +522,7 @@ namespace Govori
                 Animate();
                 if (!closing)
                 {
-                    idleMascot.Resume();
+                    ResumeIdle();
                     if (failures.Count > 0)
                     {
                         Get<RadioButton>("QueueTab").IsChecked = true;
@@ -554,6 +554,12 @@ namespace Govori
             closing = true;
             idleMascot.Pause();
             if (stop != null) stop.Cancel();
+        }
+
+        private void ResumeIdle()
+        {
+            idleMascot.View.UpdateLayout();
+            idleMascot.Resume(Window.IsMouseOver ? (Point?)Mouse.GetPosition(idleMascot.Art) : null);
         }
 
         private void Animate()
