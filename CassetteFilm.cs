@@ -9,7 +9,8 @@ namespace Govori
     {
         internal const int Frames = 52;
         internal const int Fps = 12;
-        internal const int RecordingFrames = 39;
+        private const int FramesPerWrittenLine = 13;
+        internal const int RecordingFrames = 3 * FramesPerWrittenLine;
         private int frame = -1;
         private int recordingFrame = -1;
         private double stageLeft, stageRight = 390;
@@ -78,6 +79,12 @@ namespace Govori
         private static readonly Geometry Pencil = Path("M0,0 L0,-9 L15,-47 Q19,-51 23,-44 L9,-5 Z");
         private static readonly Geometry PencilPoint = Path("M0,0 L0,-9 L9,-5 Z");
         private static readonly Geometry PencilEraser = Path("M14,-43 L15,-47 Q20,-52 23,-44 L21,-40 Z");
+        private static readonly Geometry WritingEye = Path("M-15,-11 Q-3,-15 12,-10 C17,-4 18,8 13,17 Q7,27 -5,24 Q-18,20 -18,5 Q-19,-4 -15,-11 Z");
+        private static readonly Geometry WritingBrows = Path("M-48,-24 Q-36,-35 -25,-29 L-11,-21 Q-31,-27 -47,-20 Z M-2,-23 Q13,-34 28,-31 L36,-26 Q17,-28 1,-19 Z");
+        private static readonly Geometry WritingMouth = Path("M-15,29 Q-8,26 -2,28 Q7,31 15,27 Q18,26 18,30 Q16,37 8,37 Q2,37 -3,32 Q-8,30 -15,31 Z");
+        private static readonly Geometry WritingLip = Path("M2,33 Q9,34 15,31 Q14,36 8,36 Q4,37 2,33 Z");
+        private static readonly Geometry WritingTooth = Path("M3,29 Q8,30 15,28 Q15,32 7,33 Z");
+        private static readonly Geometry WritingCheek = Path("M-18,31 Q-18,29 -15,28 M19,25 Q22,28 20,31");
 
         private enum Face { Listen, Narrow, Wide, Grit, Blink, Grin, Whistle }
         private enum Glove { Open, Closed, Palm }
@@ -231,19 +238,21 @@ namespace Govori
 
         private static void DrawRecording(DrawingContext draw, int tick)
         {
-            int line = Math.Min(2, tick / 12);
-            int beat = tick - line * 12;
-            double progress = Math.Min(1, beat / 8.0);
-            double returnStroke = Math.Max(0, beat - (line == 2 ? 10 : 8)) / 4.0;
+            int line = tick / FramesPerWrittenLine;
+            int beat = tick % FramesPerWrittenLine;
+            double progress = Math.Min(1, beat / 9.0);
+            // The pencil and eyes share the same horizontal carriage return.
+            double returnStroke = Math.Max(0, beat - 10) / 3.0;
             double sweep = progress - returnStroke;
-            double lift = 5 * Math.Sin(Math.PI * returnStroke);
-            Point tip = P(196 + 40 * sweep, 173 + 5 * line + (line == 2 ? -10 : 5) * returnStroke - lift);
+            double lift = 4 * Math.Sin(Math.PI * returnStroke);
+            Point page = P(196 + 40 * sweep, 173 + 5 * line + (line == 2 ? -10 : 5) * returnStroke);
+            Point tip = page - new Vector(0, lift);
             Point writer = tip + new Vector(8, -18);
             Point helper = P(133, 174);
-            double nod = 1.8 * Math.Sin(2 * Math.PI * tick / 13);
+            double nod = 1.1 * Math.Sin(2 * Math.PI * tick / FramesPerWrittenLine);
             var body = Matrix.Identity;
             body.Scale(.91, .90);
-            body.Rotate(-6 + 2.5 * sweep);
+            body.Rotate(-6 + 1.8 * sweep);
             body.Translate(180 + 3 * sweep, 113 + nod);
 
             draw.DrawEllipse(Floor, null, P(194, 233), 134, 9);
@@ -276,7 +285,8 @@ namespace Govori
             draw.DrawGeometry(null, Arm, Curve(body.Transform(P(74, -8)), P(282, 122), P(274, 161), writer));
             draw.PushTransform(new MatrixTransform(body));
             DrawBody(draw);
-            DrawFace(draw, Face.Listen, new Vector(1 + 6 * sweep, 6 - lift));
+            body.Invert();
+            DrawWritingFace(draw, body.Transform(page));
             draw.Pop();
 
             DrawWritingHand(draw, helper, true, -25);
@@ -286,6 +296,25 @@ namespace Govori
             draw.DrawGeometry(Pink, Fine, PencilEraser);
             draw.Pop();
             DrawWritingHand(draw, writer, false, 14 - 3 * lift);
+        }
+
+        private static void DrawWritingFace(DrawingContext draw, Point page)
+        {
+            DrawWritingEye(draw, P(-24, -3), -7, page);
+            DrawWritingEye(draw, P(17, -6), 1, page);
+            draw.DrawGeometry(Ink, null, WritingBrows);
+            draw.DrawGeometry(Ink, Fine, WritingMouth);
+            draw.DrawGeometry(Pink, null, WritingLip);
+            draw.DrawGeometry(Cream, null, WritingTooth);
+            draw.DrawGeometry(null, Fine, WritingCheek);
+        }
+
+        private static void DrawWritingEye(DrawingContext draw, Point center, double angle, Point page)
+        {
+            Vector direction = page - center;
+            double distance = Math.Max(50, direction.Length);
+            var gaze = new Vector(14 * direction.X / distance, 10.5 + 2 * direction.Y / distance);
+            Eye(draw, center.X, center.Y, angle, false, false, false, gaze, WritingEye);
         }
 
         private static void DrawWritingHand(DrawingContext draw, Point position, bool left, double angle)
@@ -493,7 +522,8 @@ namespace Govori
             }
         }
 
-        private static void Eye(DrawingContext draw, double x, double y, double angle, bool wide, bool mirror, bool narrow, Vector gaze)
+        private static void Eye(DrawingContext draw, double x, double y, double angle, bool wide, bool mirror, bool narrow,
+            Vector gaze, Geometry outline = null)
         {
             var m = Matrix.Identity;
             if (mirror && narrow) m.Scale(-1, 1);
@@ -501,7 +531,7 @@ namespace Govori
             m.Rotate(angle);
             m.Translate(x, y);
             draw.PushTransform(new MatrixTransform(m));
-            Geometry eye = narrow ? EyeNarrow : EyeOpen;
+            Geometry eye = outline ?? (narrow ? EyeNarrow : EyeOpen);
             draw.DrawGeometry(Cream, Detail, eye);
             draw.PushClip(eye);
             draw.PushTransform(new TranslateTransform(mirror && narrow ? -gaze.X : gaze.X, (narrow ? 5 : 1) + gaze.Y));
