@@ -1,0 +1,23 @@
+[
+  {
+    "name": "base",
+    "label": "base \u00b7 142 MiB",
+    "file": "ggml-base.bin",
+    "sha256": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+    "bytes": 147951465
+  },
+  {
+    "name": "small",
+    "label": "small \u00b7 466 MiB",
+    "file": "ggml-small.bin",
+    "sha256": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+    "bytes": 487601967
+  },
+  {
+    "name": "large-v3-turbo",
+    "label": "large-v3-turbo \u00b7 1.5 GiB",
+    "file": "ggml-large-v3-turbo.bin",
+    "sha256": "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
+    "bytes": 1624555275
+  }
+]

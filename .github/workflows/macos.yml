@@ -1,0 +1,59 @@
+name: macOS Apple Silicon
+on:
+  push:
+    branches: [macos, main]
+    paths: ['macos/**', '.github/workflows/macos.yml', 'CassetteFilm.cs', 'Govori.ico', 'LICENSE']
+  pull_request:
+    paths: ['macos/**', '.github/workflows/macos.yml', 'CassetteFilm.cs', 'Govori.ico', 'LICENSE']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build arm64 application
+        run: bash macos/scripts/build.sh
+      - name: Test services and animation
+        run: |
+          node macos/Tests/animation.test.cjs
+          macos/dist/Govori.app/Contents/MacOS/Govori --self-test
+      - name: Build installer
+        run: bash macos/scripts/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Govori-macOS-arm64
+          path: macos/dist/Govori-macOS-arm64.pkg
+          if-no-files-found: error
+  release:
+    needs: build
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/macos' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Govori-macOS-arm64
+          path: release
+      - name: Publish versioned macOS installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="$(cat macos/VERSION)"
+          [[ "$version" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]]
+          tag="macos-v$version"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Version already published; increase macos/VERSION for a new update."
+            exit 0
+          fi
+          gh release create "$tag" release/Govori-macOS-arm64.pkg \
+            --target "$GITHUB_SHA" --title "ГОВОРИ! / SPEAK! — macOS $version" \
+            --notes-file macos/RELEASE_NOTES.md --latest=false
