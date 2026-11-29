@@ -45,7 +45,6 @@ namespace Govori
         private static readonly Pen TapeFill = Stroke(Lime, 5);
         private static readonly Pen Highlight = Stroke(Cream, 2.4);
         private static readonly Pen Rays = Stroke(DiscLines, 1.3);
-        private static readonly Pen PageFold = Stroke(ColorBrush("#D1AE7A"), 1.25);
 
         private static readonly Geometry Housing = Path("M-72,-53 Q-33,-57 65,-57 C78,-57 84,-50 84,-38 L87,35 Q87,50 74,53 L-70,57 Q-86,57 -87,43 L-90,-34 Q-91,-50 -72,-53 Z");
         private static readonly Geometry Panel = Path("M-76,-32 L69,-39 L73,29 L-73,38 Z");
@@ -112,8 +111,8 @@ namespace Govori
         private static readonly Geometry DeskTop = Path("M88,169 L273,169 L313,197 H54 Z");
         private static readonly Geometry DeskFront = Path("M54,197 H313 V207 H54 Z");
         private static readonly Geometry DeskGrain = Path("M66,202 H111 M250,202 H299 M71,187 H111 M265,185 H291");
-        private static readonly Geometry NotebookLeft = Path("M184,172 Q155,166 132,171 L116,191 Q153,188 184,196 Z");
-        private static readonly Geometry NotebookRight = Path("M184,172 Q213,166 236,171 L252,191 Q215,188 184,196 Z");
+        private static readonly Geometry Notebook = Path("M184,172 Q155,166 132,171 L116,191 Q153,188 184,196 Q215,188 252,191 L236,171 Q213,166 184,172 Z");
+        private static readonly Geometry NotebookSpine = Path("M184,172 L184,196");
         private static readonly Geometry WritingBlink = Path("M-41,5 Q-26,12 -10,5 M1,2 Q17,10 32,2");
         private static readonly Geometry Pencil = Path("M0,0 L0,-9 L15,-47 Q19,-51 23,-44 L9,-5 Z");
         private static readonly Geometry PencilPoint = Path("M0,0 L0,-9 L9,-5 Z");
@@ -367,7 +366,8 @@ namespace Govori
             DrawWritingFace(draw, body.Transform(page), tick, progress, travel);
             draw.Pop();
 
-            DrawNotebook(draw, line, progress, lastLine ? travel : 0);
+            double inkOpacity = lastLine ? 1 - Ease(.04, .54, turn) : 1;
+            DrawNotebook(draw, line, progress, inkOpacity);
             draw.DrawGeometry(null, DeskSleeve, Curve(elbow, elbow + elbowTangent * 15,
                 wrist + new Vector(15, 4), wrist));
             draw.PushTransform(new TranslateTransform(helper.X, helper.Y));
@@ -393,26 +393,14 @@ namespace Govori
             return P(WritingStartX - WritingWidth * progress, 186.5 - 5.25 * row + .65 * Math.Sin(6 * Math.PI * progress));
         }
 
-        private static void DrawNotebook(DrawingContext draw, int line, double progress, double turn)
+        private static void DrawNotebook(DrawingContext draw, int line, double progress, double inkOpacity)
         {
-            draw.DrawGeometry(Cream, Detail, NotebookLeft);
-            draw.DrawGeometry(Cream, Detail, NotebookRight);
+            draw.DrawGeometry(Cream, Detail, Notebook);
+            draw.DrawGeometry(null, Detail, NotebookSpine);
+            if (inkOpacity == 0) return;
+
+            draw.PushOpacity(inkOpacity);
             DrawNotebookInk(draw, line, progress);
-            if (turn == 0) return;
-
-            double edge = 172 + 94 * turn;
-            var leaf = new StreamGeometry();
-            using (StreamGeometryContext page = leaf.Open())
-            {
-                page.BeginFigure(P(171, 163), true, true);
-                page.LineTo(P(edge - 3, 163), true, false);
-                page.QuadraticBezierTo(P(edge + 10, 177), P(edge, 198), true, false);
-                page.LineTo(P(171, 198), true, false);
-            }
-
-            draw.PushClip(NotebookRight);
-            draw.DrawGeometry(Cream, null, leaf);
-            draw.DrawGeometry(null, PageFold, Curve(P(edge - 3, 163), P(edge + 3, 170), P(edge + 6, 184), P(edge, 198)));
             draw.Pop();
         }
 

@@ -1,4 +1,4 @@
-﻿#ifndef PackageRoot
+#ifndef PackageRoot
   #error Supply PackageRoot pointing to the prepared Windows distribution.
 #endif
 #ifndef GovoriVersion
@@ -10,10 +10,10 @@ AppId={{505DF8D8-FC8C-4F50-B8C5-EC0B97A9E307}
 AppName={cm:GovoriName}
 AppVersion={#GovoriVersion}
 VersionInfoCompany=Govori contributors
-VersionInfoDescription=TALK! Setup
+VersionInfoDescription=SPEAK! Setup
 VersionInfoVersion={#GovoriVersion}.0
 AppPublisher=Govori contributors
-AppPublisherURL=https://github.com/DiabloEN/govori
+AppPublisherURL=https://github.com/DiabloEN/speak
 DefaultDirName={localappdata}\Programs\Govori
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
@@ -39,9 +39,9 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [CustomMessages]
-en.GovoriName=TALK!
+en.GovoriName=SPEAK!
 ru.GovoriName=ГОВОРИ!
-en.LaunchGovori=Launch TALK!
+en.LaunchGovori=Launch SPEAK!
 ru.LaunchGovori=Открыть «ГОВОРИ!»
 
 [Files]

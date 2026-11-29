@@ -4,12 +4,12 @@
 
 ## Скачать и запустить
 
-[![Скачать для Windows x64](assets/download-windows.svg)](https://github.com/DiabloEN/govori/releases/latest/download/Govori.exe)
-[![Скачать Portable для Windows x64](assets/download-portable.svg)](https://github.com/DiabloEN/govori/releases/latest/download/Govori-Windows-x64.zip)
+[![Скачать для Windows x64](assets/download-windows.svg)](https://github.com/DiabloEN/speak/releases/latest/download/Govori.exe)
+[![Скачать Portable для Windows x64](assets/download-portable.svg)](https://github.com/DiabloEN/speak/releases/latest/download/Govori-Windows-x64.zip)
 
 Если импорт движка на новой системе сообщает об отсутствующей системной DLL, установите [Microsoft Visual C++ Redistributable x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
 
-![Английский интерфейс TALK! с аудиофайлом в очереди](assets/govori-screen.png)
+![Английский интерфейс SPEAK! с аудиофайлом в очереди](assets/govori-screen.png)
 
 ## Два режима
 
