@@ -2,7 +2,7 @@
 
 Клиент для Apple Silicon (M1 и новее), macOS 14+. Код Windows остаётся в корне репозитория; эта папка содержит самостоятельное приложение AppKit + WKWebView. Интернет нужен для OpenAI и первой загрузки выбранной модели Whisper. После загрузки локальное распознавание работает офлайн через Metal.
 
-[**Скачать для macOS**](https://github.com/DiabloEN/speak/releases/download/macos-v1.6.10.1/Govori-macOS-arm64.pkg) · [**Help · Как установить**](../docs/install-macos.md)
+[**Скачать для macOS**](https://github.com/DiabloEN/speak/releases/download/macos-v1.6.10.2/Govori-macOS-arm64.pkg) · [**Help · Как установить**](../docs/install-macos.md)
 
 ## Возможности
 
