@@ -9,13 +9,7 @@
 
 Если импорт движка на новой системе сообщает об отсутствующей системной DLL, установите [Microsoft Visual C++ Redistributable x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
 
-Установщик и приложение выбирают русский или английский по языку интерфейса Windows. Для остальных языков используется английский. Переключатель **RU / EN** в заголовке окна запоминает выбор.
-
 ![Английский интерфейс TALK! с аудиофайлом в очереди](assets/govori-screen.png)
-
-[Скачать видео · запись и расшифровка за 21 секунду](https://github.com/DiabloEN/govori/releases/latest/download/Govori-demo.mp4)
-
-В демо использован фрагмент «Теремка» в исполнении Pogrebnoj-Alexandroff. [Аудио на Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Ru-Теремок_(сказка).ogg) · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
 
 ## Два режима
 
