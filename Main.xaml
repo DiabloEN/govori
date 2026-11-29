@@ -127,6 +127,22 @@
                                     <TextBlock Text="{DynamicResource 'WAV · MP3 · M4A · MP4 · MKV И ДРУГИЕ'}" Style="{StaticResource Mono}" FontSize="11" HorizontalAlignment="Center" Foreground="{StaticResource Muted}" />
                                 </StackPanel>
                             </Grid>
+                            <Border Grid.Row="1" x:Name="RecordingPanel" Visibility="Collapsed" Background="#FFD4E3"
+                                    BorderBrush="{StaticResource Ink}" BorderThickness="2">
+                                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="8,3">
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                        <Ellipse x:Name="RecordingDot" Width="9" Height="9" Fill="#B92850" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="RecordingStatus" Style="{StaticResource Mono}" />
+                                    </StackPanel>
+                                    <TextBlock x:Name="RecordingTime" Text="00:00" FontFamily="Consolas" FontSize="36"
+                                               FontWeight="Bold" HorizontalAlignment="Center" Margin="0,0,0,4"
+                                               AutomationProperties.Name="{DynamicResource 'Длительность записи'}" />
+                                    <Button x:Name="StopRecordingButton" Style="{StaticResource Button}"
+                                            Background="{StaticResource Ink}" Foreground="{StaticResource Paper}"
+                                            FontSize="16" MinWidth="220" Padding="14,6"
+                                            Content="{DynamicResource '■  Остановить запись'}" />
+                                </StackPanel>
+                            </Border>
                         </Grid>
                     </Border>
                     <Border Grid.Column="2" Margin="5,5,0,0" Background="{StaticResource Ink}"/>
@@ -141,7 +157,7 @@
                                 </Grid.Background>
                                 <ContentControl x:Name="MascotHost" Margin="4,3,4,0" />
                             </Grid>
-                            <Grid Grid.Row="1" Background="{StaticResource Lime}">
+                            <Grid x:Name="MascotStatusBar" Grid.Row="1" Background="{StaticResource Lime}">
                                 <Border Height="2" VerticalAlignment="Top" Background="{StaticResource Ink}" />
                                 <Grid Margin="12,3,12,0">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="72"/></Grid.ColumnDefinitions>

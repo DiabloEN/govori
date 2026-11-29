@@ -24,7 +24,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("ГОВОРИ!")]
 [assembly: AssemblyDescription("Расшифровка аудио и видео")]
-[assembly: AssemblyFileVersion("1.5.0.0")]
+[assembly: AssemblyFileVersion("1.5.1.0")]
 
 namespace Govori
 {
@@ -148,7 +148,7 @@ namespace Govori
             animation = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(42) };
             animation.Tick += (s, e) => Animate();
             recordTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
-            recordTimer.Tick += (s, e) => RefreshRecordButton();
+            recordTimer.Tick += (s, e) => RefreshRecordingTime();
 
             var languageMenu = Get<Button>("UiLanguageButton");
             languageMenu.Click += (s, e) =>
@@ -170,8 +170,8 @@ namespace Govori
                 if (e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.Control) { PickFiles(); e.Handled = true; }
             };
             Window.PreviewDragOver += OnDrag;
-            Window.PreviewMouseMove += (s, e) => { if (stop == null) idleMascot.PointAt(e.GetPosition(film)); };
-            Window.MouseLeave += (s, e) => { if (stop == null) idleMascot.PointAt(null); };
+            Window.PreviewMouseMove += (s, e) => { if (stop == null && microphone == null) idleMascot.PointAt(e.GetPosition(film)); };
+            Window.MouseLeave += (s, e) => { if (stop == null && microphone == null) idleMascot.PointAt(null); };
             Window.DragLeave += (s, e) => BrushDrop(false);
             Window.PreviewDrop += OnDrop;
             Window.Closing += OnClose;
@@ -188,6 +188,7 @@ namespace Govori
             Get<Button>("SettingsButton").Click += async (s, e) => { if (EditKey()) await ReloadModels(true); };
             Get<Button>("RunButton").Click += async (s, e) => await RunQueue();
             Get<Button>("RecordButton").Click += async (s, e) => await RecordAudio();
+            Get<Button>("StopRecordingButton").Click += (s, e) => StopRecording();
             Get<Button>("SaveRecordingButton").Click += (s, e) => SaveRecording();
             Get<ListBox>("JobsList").AddHandler(Button.ClickEvent, new RoutedEventHandler(TrashClicked), true);
             Get<Button>("ErrorButton").Click += (s, e) => ShowDiagnostic(Selected.RawError);
@@ -386,7 +387,7 @@ namespace Govori
             Get<ComboBox>("ApiModels").IsEnabled = !running && !cloudBusy && models.Length > 0;
             Get<ProgressBar>("Progress").Visibility = running ? Visibility.Visible : Visibility.Collapsed;
             Get<Button>("SaveRecordingButton").IsEnabled = IsRecordings && selected != null && !selected.IsLiveCapture;
-            RefreshRecordButton();
+            RefreshRecordingPanel();
         }
 
         private static OpenFileDialog FilePicker()
@@ -407,7 +408,7 @@ namespace Govori
 
         private void OnDrag(object sender, DragEventArgs e)
         {
-            if (stop == null) idleMascot.PointAt(e.GetPosition(film));
+            if (stop == null && microphone == null) idleMascot.PointAt(e.GetPosition(film));
             bool files = e.Data.GetDataPresent(DataFormats.FileDrop);
             e.Effects = files ? DragDropEffects.Copy : DragDropEffects.None;
             BrushDrop(files);
@@ -608,22 +609,31 @@ namespace Govori
             { ShowDiagnostic(new Diagnostic("APP-BROWSER", "Windows не смогла открыть ссылку. Проверьте браузер по умолчанию или скопируйте адрес.", url + "\n" + Diagnostic.Details(error)).Message); }
         }
 
-        private void RefreshRecordButton()
+        private void RefreshRecordingPanel()
         {
-            var button = Get<Button>("RecordButton");
             bool recording = microphone != null;
-            button.IsEnabled = stop == null && !stoppingRecording;
-            button.Background = recording ? RecordingPink : Pink;
-            string action = recording ? "Остановить запись" : "Записать звук";
-            button.ToolTip = UiLanguage.Text(action);
-            AutomationProperties.SetName(button, UiLanguage.Text(action));
-            if (!recording) button.Content = UiLanguage.Text("●  Записать звук");
-            else if (stoppingRecording) button.Content = UiLanguage.Text("Сохраняю WAV…");
-            else
-            {
-                TimeSpan elapsed = recordClock.Elapsed;
-                button.Content = "■  " + elapsed.ToString(elapsed.TotalHours >= 1 ? @"h\:mm\:ss" : @"mm\:ss");
-            }
+            var startButton = Get<Button>("RecordButton");
+            startButton.Visibility = recording ? Visibility.Hidden : Visibility.Visible;
+            startButton.IsEnabled = stop == null && !recording;
+            Get<Grid>("DropBox").Visibility = recording ? Visibility.Collapsed : Visibility.Visible;
+            Get<Border>("RecordingPanel").Visibility = recording ? Visibility.Visible : Visibility.Collapsed;
+            Get<Grid>("MascotStatusBar").Background = recording ? RecordingPink : Lime;
+            var stopButton = Get<Button>("StopRecordingButton");
+            stopButton.IsEnabled = recording && !stoppingRecording;
+            if (!recording) return;
+
+            string state = stoppingRecording ? "Сохраняю WAV…" : recordClock.IsRunning ? "ИДЁТ ЗАПИСЬ" : "Подключаю микрофон…";
+            Get<TextBlock>("RecordingStatus").Text = UiLanguage.Text(state);
+            Get<System.Windows.Shapes.Ellipse>("RecordingDot").Opacity = recordClock.IsRunning ? 1 : .35;
+            RefreshRecordingTime();
+        }
+
+        private void RefreshRecordingTime()
+        {
+            TimeSpan elapsed = recordClock.Elapsed;
+            Get<TextBlock>("RecordingTime").Text = elapsed.TotalHours >= 1
+                ? (int)elapsed.TotalHours + elapsed.ToString(@"\:mm\:ss")
+                : elapsed.ToString(@"mm\:ss");
         }
 
         private async Task RecordAudio()
@@ -637,22 +647,28 @@ namespace Govori
 
             var session = new MicrophoneRecording(recordingsPath, UiLanguage.Text("Запись"));
             microphone = session;
+            idleMascot.Pause();
+            film.SetRecordingFrame(0);
             var live = new Job { Name = UiLanguage.Text("Новая запись"), Label = "Подключаю микрофон…", FromMicrophone = true, IsLiveCapture = true };
             recordings.Insert(0, live);
             Get<RadioButton>("RecordingsTab").IsChecked = true;
             Get<ListBox>("JobsList").SelectedItem = live;
             recordClock.Reset();
             Refresh();
+            Get<Button>("StopRecordingButton").Focus();
             try
             {
+                SetHero("Подключаю микрофон…");
                 SetStatus("Подключаю микрофон…");
                 if (await session.Started && !stoppingRecording)
                 {
                     recordClock.Restart();
                     recordTimer.Start();
+                    if (SystemParameters.ClientAreaAnimation) animation.Start();
+                    RefreshRecordingPanel();
                     live.Label = "Идёт запись…";
                     SetHero("ЗАПИСЫВАЮ ЗВУК");
-                    SetStatus("Запись с микрофона. Нажмите кнопку записи ещё раз, чтобы сохранить WAV.");
+                    SetStatus("Запись с микрофона. Нажмите «Остановить запись», чтобы сохранить WAV.");
                 }
                 RecordingResult result = await session.Completion;
                 Job saved = NewRecording(result.Path);
@@ -674,19 +690,28 @@ namespace Govori
             finally
             {
                 recordTimer.Stop();
+                animation.Stop();
                 recordClock.Reset();
                 microphone = null;
                 stoppingRecording = false;
+                bool restoreFocus = Get<Button>("StopRecordingButton").IsKeyboardFocusWithin;
                 Refresh();
+                if (restoreFocus) Get<Button>("RecordButton").Focus();
                 if (closeAfterRecording) Window.Close();
+                else ResumeIdle();
             }
         }
 
         private void StopRecording()
         {
+            if (microphone == null || stoppingRecording) return;
             stoppingRecording = true;
+            recordClock.Stop();
+            recordTimer.Stop();
+            animation.Stop();
             microphone.Stop();
-            RefreshRecordButton();
+            RefreshRecordingPanel();
+            SetHero("Сохраняю WAV…");
             SetStatus("Сохраняю WAV…");
         }
 
@@ -1007,6 +1032,8 @@ namespace Govori
 
         private void Animate()
         {
+            if (recordClock.IsRunning)
+                film.SetRecordingFrame((int)(recordClock.Elapsed.TotalSeconds * CassetteFilm.Fps));
             int frame = (int)(motionTime.Elapsed.TotalSeconds * CassetteFilm.Fps);
             if (motionTime.IsRunning) ShowFilmFrame(frame);
             for (int index = 0; index < bars.Count; index++)
