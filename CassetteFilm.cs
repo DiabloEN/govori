@@ -65,6 +65,9 @@ namespace Govori
         // scallops are the bent finger pads in contact with the pencil.
         private static readonly Geometry WritingGlove = Path("M14,-6 C10,-12 3,-12 -3,-9 C-8,-7 -12,-2 -12,2 C-12,5 -9,7 -6,5 C-6,9 -2,10 1,8 C3,11 7,10 10,7 Q13,5 15,1 L18,0 Q21,-2 19,-6 Q18,-9 14,-6 Z");
         private static readonly Geometry WritingFingers = Path("M-6,5 C-6,2 -3,-2 0,-3 M1,8 Q0,5 3,2 M14,-6 Q17,-3 15,1");
+        private static readonly Geometry TranscriptionShoe = Path("M-13,-9 Q-6,-13 4,-7 Q9,-6 12,-9 C23,-12 35,-5 35,5 Q35,14 25,16 C11,21 -13,16 -18,10 Q-23,3 -13,-9 Z");
+        private static readonly Geometry TranscriptionShoeBottom = Path("M-18,5 C-4,13 18,15 35,6 Q34,15 26,17 C10,21 -13,17 -18,10 Z");
+        private static readonly Geometry TranscriptionShoeMarks = Path("M1,-6 L6,-2 M8,-7 L13,-3");
         private static readonly Geometry Shoe = Path("M-16,4 Q-18,-5 -13,-10 Q-6,-14 6,-9 C13,-16 27,-15 34,-7 C42,2 39,11 32,15 Q23,20 6,17 Q-3,16 -12,13 Q-18,11 -16,4 Z");
         private static readonly Geometry ShoeBottom = Path("M-16,6 Q-6,11 6,12 Q25,17 37,8 Q35,15 27,17 Q16,20 6,17 Q-5,16 -12,13 Q-17,11 -16,6 Z");
         private static readonly Geometry ShoeCollar = Path("M-13,-10 Q-16,-15 -10,-18 Q-3,-22 5,-17 Q12,-14 9,-10 Q5,-5 -4,-6 Q-10,-6 -13,-10 Z");
@@ -280,10 +283,10 @@ namespace Govori
 
             draw.DrawEllipse(Floor, null, P(195, 233), tick == 23 ? 67 : 113, tick == 23 ? 4 : 9);
             if (tick >= 25 && tick <= 33) DrawPaper(draw, pose);
-            Point leftHip = matrix.Transform(P(-43, 44));
-            Point rightHip = matrix.Transform(P(43, 41));
-            DrawLegAndShoe(draw, leftHip, leftHip + new Vector(-23, -22), pose.LeftFoot, true, tick == 23 ? -34 : -6);
-            DrawLegAndShoe(draw, rightHip, rightHip + new Vector(27, -14), pose.RightFoot, false, tick == 23 ? 29 : 5);
+            Limb(draw, Leg, matrix.Transform(P(-43, 44)), pose.LeftFoot, -23, -22);
+            Limb(draw, Leg, matrix.Transform(P(43, 41)), pose.RightFoot, 27, -14);
+            DrawTranscriptionShoe(draw, pose.LeftFoot, true, tick == 23 ? -34 : -6);
+            DrawTranscriptionShoe(draw, pose.RightFoot, false, tick == 23 ? 29 : 5);
             Matrix leftHand = HandTransform(pose.Left, true, tick < 9 ? -28 : -12);
             DrawTape(draw, tick, leftHand);
             Limb(draw, Arm, matrix.Transform(P(-77, -5)), pose.Left, -35, (tick <= 6 || tick == 23) ? 8 : 19);
@@ -347,10 +350,17 @@ namespace Govori
             draw.DrawGeometry(Sole, Detail, DeskFront);
             draw.DrawGeometry(null, Fine, DeskGrain);
 
+            const double shoulderHeight = 3;
             Point restingWrist = helper + new Vector(-15.5, -9);
-            draw.DrawGeometry(null, DeskSleeve, Curve(body.Transform(P(-82, 3)), P(89, 124), P(99, 151), restingWrist));
-            Point shoulder = body.Transform(P(87, 36));
+            Point leftShoulder = body.Transform(P(-82, shoulderHeight));
+            draw.DrawGeometry(null, DeskSleeve, Curve(leftShoulder, P(89, 124), P(99, 151), restingWrist));
+
+            Point rightShoulder = body.Transform(P(82, shoulderHeight));
             Point wrist = grip.Transform(P(17, -4));
+            Point elbow = rightShoulder + new Vector(17 + .14 * (wrist.X - 238), 35 + .22 * (wrist.Y - 156));
+            var elbowTangent = new Vector(-.16, 1);
+            draw.DrawGeometry(null, DeskSleeve, Curve(rightShoulder, rightShoulder + new Vector(22, 3),
+                elbow - elbowTangent * 14, elbow));
             draw.PushTransform(new MatrixTransform(body));
             DrawBody(draw);
             body.Invert();
@@ -358,7 +368,8 @@ namespace Govori
             draw.Pop();
 
             DrawNotebook(draw, line, progress, lastLine ? travel : 0);
-            DrawWritingSleeve(draw, shoulder, wrist);
+            draw.DrawGeometry(null, DeskSleeve, Curve(elbow, elbow + elbowTangent * 15,
+                wrist + new Vector(15, 4), wrist));
             draw.PushTransform(new TranslateTransform(helper.X, helper.Y));
             draw.DrawGeometry(Cream, Fine, RestingGlove);
             draw.DrawGeometry(null, Fine, RestingFingers);
@@ -374,30 +385,6 @@ namespace Govori
             draw.DrawGeometry(null, Fine, WritingFingers);
 
             draw.Pop();
-        }
-
-        private static void DrawWritingSleeve(DrawingContext draw, Point shoulder, Point wrist)
-        {
-            const double upperArm = 25, forearm = 29;
-            // Keep both lengths fixed as the wrist follows the pencil.
-            Vector reach = wrist - shoulder;
-            double distance = reach.Length;
-            Vector direction = reach / distance;
-            double along = (upperArm * upperArm - forearm * forearm + reach.LengthSquared) / (2 * distance);
-            double across = Math.Sqrt(upperArm * upperArm - along * along);
-            var bend = new Vector(direction.Y, -direction.X);
-            Point elbow = shoulder + direction * along + bend * across;
-
-            const double radius = 9;
-            var sleeve = new StreamGeometry();
-            using (StreamGeometryContext path = sleeve.Open())
-            {
-                path.BeginFigure(shoulder, false, false);
-                path.LineTo(elbow + (shoulder - elbow) * (radius / upperArm), true, false);
-                path.QuadraticBezierTo(elbow, elbow + (wrist - elbow) * (radius / forearm), true, true);
-                path.LineTo(wrist, true, true);
-            }
-            draw.DrawGeometry(null, DeskSleeve, sleeve);
         }
 
         private static Point WritingPoint(int row, double progress)
@@ -607,6 +594,19 @@ namespace Govori
             Point middle = Mix(start, end, .57);
             draw.DrawGeometry(null, pen, Curve(start, P(start.X + bow, start.Y + sag),
                 P(middle.X + bow * .7, end.Y + sag), end));
+        }
+
+        private static void DrawTranscriptionShoe(DrawingContext draw, Point foot, bool left, double angle)
+        {
+            var matrix = Matrix.Identity;
+            if (left) matrix.Scale(-1, 1);
+            matrix.Rotate(angle);
+            matrix.Translate(foot.X, foot.Y - 5);
+            draw.PushTransform(new MatrixTransform(matrix));
+            draw.DrawGeometry(Sole, Detail, TranscriptionShoe);
+            draw.DrawGeometry(Cream, Fine, TranscriptionShoeBottom);
+            draw.DrawGeometry(null, Fine, TranscriptionShoeMarks);
+            draw.Pop();
         }
 
         private static void DrawLegAndShoe(DrawingContext draw, Point hip, Point bend, Point foot, bool left, double angle)
