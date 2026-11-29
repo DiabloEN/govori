@@ -9,8 +9,12 @@ namespace Govori
     {
         internal const int Frames = 52;
         internal const int Fps = 12;
-        private const int FramesPerWrittenLine = 13;
-        internal const int RecordingFrames = 3 * FramesPerWrittenLine;
+        private const int FramesPerWrittenLine = 17;
+        private const int LinesPerPage = 3;
+        private const int ResetFrames = 10;
+        private const int WritingFrames = LinesPerPage * FramesPerWrittenLine;
+        internal const int RecordingFrames = WritingFrames + ResetFrames;
+        private const double WritingStartX = 235, WritingWidth = 42;
         private int frame = -1;
         private int recordingFrame = -1;
         private double stageLeft, stageRight = 390;
@@ -70,21 +74,19 @@ namespace Govori
         private static readonly Geometry CatchBurst = Path("M47,74 L54,93 M30,97 L44,104 M37,129 L45,123");
         private static readonly Geometry SnapBurst = Path("M110,38 L122,49 M128,28 L135,42 M226,29 L221,41");
         private static readonly Geometry ChairBack = Path("M105,129 Q112,124 136,127 L144,178 L112,187 Z");
-        private static readonly Geometry DeskLegs = Path("M70,199 H83 L75,231 H62 Z M279,199 H292 L300,231 H287 Z");
-        private static readonly Geometry DeskTop = Path("M88,169 L273,169 L313,192 H54 Z");
-        private static readonly Geometry DeskFront = Path("M54,192 H313 V204 H54 Z");
-        private static readonly Geometry DeskGrain = Path("M66,198 H111 M250,198 H299 M71,185 H111 M267,183 H284");
-        private static readonly Geometry Notebook = Path("M124,187 L138,169 Q169,164 188,170 Q216,164 239,170 L257,187 Q216,184 188,190 Q158,184 124,187 Z");
-        private static readonly Geometry NotebookRules = Path("M188,170 V189 M142,173 Q159,170 177,173 M137,179 Q156,176 175,178");
+        private static readonly Geometry DeskLegs = Path("M70,204 H83 L75,231 H62 Z M279,204 H292 L300,231 H287 Z");
+        private static readonly Geometry DeskTop = Path("M88,169 L273,169 L313,197 H54 Z");
+        private static readonly Geometry DeskFront = Path("M54,197 H313 V207 H54 Z");
+        private static readonly Geometry DeskGrain = Path("M66,202 H111 M250,202 H299 M71,187 H111 M265,185 H291");
+        private static readonly Geometry NotebookLeft = Path("M184,172 Q155,166 132,171 L116,191 Q153,188 184,196 Z");
+        private static readonly Geometry NotebookRight = Path("M184,172 Q213,166 236,171 L252,191 Q215,188 184,196 Z");
+        private static readonly Geometry WritingBlink = Path("M-41,5 Q-26,12 -10,5 M1,2 Q17,10 32,2");
         private static readonly Geometry Pencil = Path("M0,0 L0,-9 L15,-47 Q19,-51 23,-44 L9,-5 Z");
         private static readonly Geometry PencilPoint = Path("M0,0 L0,-9 L9,-5 Z");
         private static readonly Geometry PencilEraser = Path("M14,-43 L15,-47 Q20,-52 23,-44 L21,-40 Z");
         private static readonly Geometry WritingEye = Path("M-15,-11 Q-3,-15 12,-10 C17,-4 18,8 13,17 Q7,27 -5,24 Q-18,20 -18,5 Q-19,-4 -15,-11 Z");
-        private static readonly Geometry WritingBrows = Path("M-48,-24 Q-36,-35 -25,-29 L-11,-21 Q-31,-27 -47,-20 Z M-2,-23 Q13,-34 28,-31 L36,-26 Q17,-28 1,-19 Z");
-        private static readonly Geometry WritingMouth = Path("M-15,29 Q-8,26 -2,28 Q7,31 15,27 Q18,26 18,30 Q16,37 8,37 Q2,37 -3,32 Q-8,30 -15,31 Z");
-        private static readonly Geometry WritingLip = Path("M2,33 Q9,34 15,31 Q14,36 8,36 Q4,37 2,33 Z");
-        private static readonly Geometry WritingTooth = Path("M3,29 Q8,30 15,28 Q15,32 7,33 Z");
-        private static readonly Geometry WritingCheek = Path("M-18,31 Q-18,29 -15,28 M19,25 Q22,28 20,31");
+        private static readonly Geometry WritingLeftBrow = Path("M-48,-24 Q-36,-35 -25,-29 L-11,-21 Q-31,-27 -47,-20 Z");
+        private static readonly Geometry WritingRightBrow = Path("M-2,-23 Q13,-34 28,-31 L36,-26 Q17,-28 1,-19 Z");
 
         private enum Face { Listen, Narrow, Wide, Grit, Blink, Grin, Whistle }
         private enum Glove { Open, Closed, Palm }
@@ -238,17 +240,24 @@ namespace Govori
 
         private static void DrawRecording(DrawingContext draw, int tick)
         {
-            int line = tick / FramesPerWrittenLine;
-            int beat = tick % FramesPerWrittenLine;
+            int writingTick = Math.Min(tick, WritingFrames - 1);
+            int line = writingTick / FramesPerWrittenLine;
+            int beat = writingTick % FramesPerWrittenLine;
+            bool lastLine = line == LinesPerPage - 1;
             double progress = Math.Min(1, beat / 9.0);
-            // The pencil and eyes share the same horizontal carriage return.
-            double returnStroke = Math.Max(0, beat - 10) / 3.0;
-            double sweep = progress - returnStroke;
-            double lift = 4 * Math.Sin(Math.PI * returnStroke);
-            Point page = P(196 + 40 * sweep, 173 + 5 * line + (line == 2 ? -10 : 5) * returnStroke);
+            double returnStroke = lastLine ? 0 : Ease(11, 14, beat);
+            int resetTick = Math.Max(0, tick - WritingFrames + 1);
+            double reset = Ease(4, 7, resetTick);
+            double lift = lastLine
+                ? 16 * Ease(1, 4, resetTick) * (1 - Ease(7, ResetFrames + 1, resetTick))
+                : 16 * Ease(9, 12, beat) * (1 - Ease(14, FramesPerWrittenLine, beat));
+            Point page = WritingPoint(line, progress);
+            if (reset > 0) page = Mix(page, WritingPoint(0, 0), reset);
+            else if (returnStroke > 0) page = Mix(page, WritingPoint(line + 1, 0), returnStroke);
             Point tip = page - new Vector(0, lift);
             Point writer = tip + new Vector(8, -18);
-            Point helper = P(133, 174);
+            Point helper = P(132, 177);
+            double sweep = (page.X - (WritingStartX - WritingWidth)) / WritingWidth;
             double nod = 1.1 * Math.Sin(2 * Math.PI * tick / FramesPerWrittenLine);
             var body = Matrix.Identity;
             body.Scale(.91, .90);
@@ -270,51 +279,99 @@ namespace Govori
             draw.DrawGeometry(DeskWood, Detail, DeskTop);
             draw.DrawGeometry(Sole, Detail, DeskFront);
             draw.DrawGeometry(null, Fine, DeskGrain);
-            draw.DrawGeometry(Cream, Detail, Notebook);
-            draw.DrawGeometry(null, Rays, NotebookRules);
-            for (int row = 0; row <= line; row++)
-            {
-                double written = row == line ? progress : 1;
-                if (written == 0) continue;
-                double y = 173 + 5 * row;
-                draw.DrawGeometry(null, Fine, Curve(P(196, y), P(196 + 9 * written, y - 2),
-                    P(196 + 27 * written, y + 1), P(196 + 40 * written, y)));
-            }
 
             draw.DrawGeometry(null, Arm, Curve(body.Transform(P(-78, -6)), P(85, 125), P(99, 163), helper));
             draw.DrawGeometry(null, Arm, Curve(body.Transform(P(74, -8)), P(282, 122), P(274, 161), writer));
             draw.PushTransform(new MatrixTransform(body));
             DrawBody(draw);
             body.Invert();
-            DrawWritingFace(draw, body.Transform(page));
+            DrawWritingFace(draw, body.Transform(page), tick);
             draw.Pop();
 
+            DrawNotebook(draw, line, progress, 1 - reset);
             DrawWritingHand(draw, helper, true, -25);
             draw.PushTransform(new TranslateTransform(tip.X, tip.Y));
             draw.DrawGeometry(Lime, Fine, Pencil);
             draw.DrawGeometry(Ink, null, PencilPoint);
             draw.DrawGeometry(Pink, Fine, PencilEraser);
             draw.Pop();
-            DrawWritingHand(draw, writer, false, 14 - 3 * lift);
+            DrawWritingHand(draw, writer, false, 14 - .9 * lift);
         }
 
-        private static void DrawWritingFace(DrawingContext draw, Point page)
+        private static Point WritingPoint(int row, double progress)
         {
-            DrawWritingEye(draw, P(-24, -3), -7, page);
-            DrawWritingEye(draw, P(17, -6), 1, page);
-            draw.DrawGeometry(Ink, null, WritingBrows);
-            draw.DrawGeometry(Ink, Fine, WritingMouth);
-            draw.DrawGeometry(Pink, null, WritingLip);
-            draw.DrawGeometry(Cream, null, WritingTooth);
-            draw.DrawGeometry(null, Fine, WritingCheek);
+            // The writer faces the viewer from across the notebook.
+            return P(WritingStartX - WritingWidth * progress, 186.5 - 5.25 * row + .65 * Math.Sin(6 * Math.PI * progress));
         }
 
-        private static void DrawWritingEye(DrawingContext draw, Point center, double angle, Point page)
+        private static void DrawNotebook(DrawingContext draw, int line, double progress, double opacity)
+        {
+            draw.DrawGeometry(Cream, Detail, NotebookLeft);
+            draw.DrawGeometry(Cream, Detail, NotebookRight);
+            if (opacity == 0) return;
+            draw.PushOpacity(opacity);
+            DrawNotebookInk(draw, line, progress);
+            draw.Pop();
+        }
+
+        private static void DrawNotebookInk(DrawingContext draw, int line, double progress)
+        {
+            var ink = new StreamGeometry();
+            using (var path = ink.Open())
+            {
+                for (int row = 0; row <= line; row++)
+                {
+                    double written = row == line ? progress : 1;
+                    if (written == 0) continue;
+                    path.BeginFigure(WritingPoint(row, 0), false, false);
+                    int segments = (int)Math.Ceiling(written * 18);
+                    for (int segment = 1; segment <= segments; segment++)
+                        path.LineTo(WritingPoint(row, Math.Min(written, segment / 18.0)), true, true);
+                }
+            }
+            draw.DrawGeometry(null, Fine, ink);
+        }
+
+        private static void DrawWritingFace(DrawingContext draw, Point page, int tick)
+        {
+            int blink = Math.Abs(tick - (WritingFrames + 3));
+            if (blink == 0) draw.DrawGeometry(null, Detail, WritingBlink);
+            else
+            {
+                double eyeHeight = blink == 1 ? .66 : 1;
+                DrawWritingEye(draw, P(-24, -3), -7, page, eyeHeight);
+                DrawWritingEye(draw, P(17, -6), 1, page, eyeHeight);
+            }
+            int beat = tick % FramesPerWrittenLine;
+            double thought = tick < WritingFrames ? Ease(6, 10, beat) : Math.Sin(Math.PI * Ease(WritingFrames, RecordingFrames, tick));
+            draw.DrawGeometry(Ink, null, WritingLeftBrow);
+            draw.PushTransform(new TranslateTransform(0, -2.1 * thought));
+            draw.DrawGeometry(Ink, null, WritingRightBrow);
+            draw.Pop();
+            DrawWritingMouth(draw, tick < WritingFrames ? beat : 0);
+        }
+
+        private static void DrawWritingMouth(DrawingContext draw, int beat)
+        {
+            double pressure = Ease(3, 8, beat) * (1 - Ease(9, 12, beat));
+            draw.DrawGeometry(null, Fine, Curve(P(-13 + 2 * pressure, 26.5),
+                P(-4, 26 + pressure), P(5, 29.5 - pressure), P(14 - pressure, 27 + pressure)));
+        }
+
+        private static double Ease(double start, double end, double at)
+        {
+            double amount = Math.Max(0, Math.Min(1, (at - start) / (end - start)));
+            return amount * amount * (3 - 2 * amount);
+        }
+
+        private static void DrawWritingEye(DrawingContext draw, Point center, double angle, Point page, double height)
         {
             Vector direction = page - center;
             double distance = Math.Max(50, direction.Length);
             var gaze = new Vector(14 * direction.X / distance, 10.5 + 2 * direction.Y / distance);
+            draw.PushTransform(new ScaleTransform(1, height, center.X, center.Y + 8));
             Eye(draw, center.X, center.Y, angle, false, false, false, gaze, WritingEye);
+            draw.Pop();
         }
 
         private static void DrawWritingHand(DrawingContext draw, Point position, bool left, double angle)
