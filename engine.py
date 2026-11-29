@@ -102,7 +102,7 @@ def nvidia_devices():
 
     def check(result):
         if result:
-            raise RuntimeError(f"Драйвер CUDA вернул код {result}.")
+            raise RuntimeError(f"CUDA driver error {result}.")
 
     check(driver.cuInit(0))
     version, count = ct.c_int(), ct.c_int()
@@ -196,7 +196,7 @@ def download_whisper(name, cache):
         def display(self, msg=None, pos=None):
             emit("download", received=int(self.n), total=int(self.total or 0))
 
-    emit("stage", status=f"Скачиваю Whisper {name}…", activity="download")
+    emit("stage", activity="download", model=name)
     repo = f"Systran/faster-whisper-{name}"
     try:
         weights = Path(hf_hub_download(repo, "model.bin", cache_dir=cache, token=False, tqdm_class=WeightsProgress))
@@ -239,7 +239,8 @@ def gpu_status(home, data, paths):
     if missing:
         if device["capability"] < (7, 5):
             return dict(info, state="unsupported", reason="Официальный набор CUDA 12 и cuDNN 9 рассчитан на карты с Compute Capability 7.5 и выше.")
-        return dict(info, state="missing", reason="Установите CUDA Toolkit 12 и cuDNN 9 для CUDA 12. Не найдены " + ", ".join(missing) + ".")
+        return dict(info, state="missing", reason="Установите CUDA Toolkit 12 и cuDNN 9 для CUDA 12.",
+                    detail="Missing DLLs: " + ", ".join(missing))
     try:
         with cuda_libraries(paths):
             import ctranslate2
@@ -280,7 +281,7 @@ def gpu_engine(job):
     model_source = model_location(home, data, name)
     if model_source is None:
         model_source = download_whisper(name, Path(data) / "models")
-    emit("stage", status=f"Открываю Whisper {name} на GPU…")
+    emit("stage", activity="load", model=name)
     opening = True
     try:
         with cuda_libraries(paths):
@@ -413,7 +414,7 @@ def transcribe(container, stream, duration, language, pipeline=None, client=None
         offset = processed / RATE
         processed += len(audio)
         end = processed / RATE
-        emit("stage", status=f"Часть {index} · {clock(offset)[:-3]} – {clock(end)[:-3]}")
+        emit("stage", activity="chunk", index=index, start=clock(offset)[:-3], end=clock(end)[:-3])
         if client:
             text, seconds = api_text(client, audio, language, model)
             billed += seconds

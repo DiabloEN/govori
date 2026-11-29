@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -13,12 +14,15 @@ using System.Web.Script.Serialization;
 
 namespace Govori
 {
-    internal sealed class CloudModel
+    internal sealed class CloudModel : INotifyPropertyChanged
     {
         internal readonly string Id;
         internal readonly decimal PerMinute;
         private readonly bool legacy;
-        public string Label { get { return Id + (legacy ? " (устар.)" : ""); } }
+        public string Label { get { return Id + (legacy ? UiLanguage.Text(" (устар.)") : ""); } }
+        public event PropertyChangedEventHandler PropertyChanged;
+        internal void LanguageChanged()
+        { if (PropertyChanged != null) PropertyChanged(this, new PropertyChangedEventArgs("Label")); }
 
         internal CloudModel(string id, decimal perMinute, bool legacy = false)
         { Id = id; PerMinute = perMinute; this.legacy = legacy; }

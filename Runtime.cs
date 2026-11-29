@@ -30,13 +30,20 @@ namespace Govori
             return start < 0 ? message : message.Substring(0, start);
         }
 
+        internal static string Display(string message)
+        {
+            if (message == null || UiLanguage.Current == "ru") return message;
+            string summary = Summary(message);
+            return String.Join("\n", summary.Split('\n').Select(UiLanguage.Text)) + message.Substring(summary.Length);
+        }
+
         internal static bool HasCodePrefix(string message, string prefix)
         { return message.IndexOf(Marker + prefix, StringComparison.Ordinal) >= 0; }
 
         internal static string Safe(string detail)
         {
-            detail = Regex.Replace(detail, @"(?i)\bsk-[a-z0-9_-]{8,}", "[ключ скрыт]");
-            detail = Regex.Replace(detail, @"(?i)\bBearer\s+[^\s,;""']+", "Bearer [скрыто]");
+            detail = Regex.Replace(detail, @"(?i)\bsk-[a-z0-9_-]{8,}", "[redacted]");
+            detail = Regex.Replace(detail, @"(?i)\bBearer\s+(?!\[)[^\s,;""']+", "Bearer [redacted]");
             return detail.Length > 1600 ? detail.Substring(0, 1600) + "…" : detail;
         }
 
@@ -48,16 +55,16 @@ namespace Govori
             int windowsCode = error.HResult & 0xffff;
             string step;
             if (error is UnauthorizedAccessException || windowsCode == 5)
-                step = "Windows отказала в доступе. Проверьте разрешения на файл и папку. " + advice;
+                step = "Windows отказала в доступе. Проверьте разрешения на файл и папку.\n" + advice;
             else if (windowsCode == 39 || windowsCode == 112)
                 step = "На диске закончилось место. Освободите место и повторите действие.";
             else if (windowsCode == 32 || windowsCode == 33)
                 step = "Файл занят другой программой. Закройте её и повторите действие.";
             else if (error is FileNotFoundException || error is DirectoryNotFoundException)
-                step = "Windows не нашла файл или папку. " + advice;
+                step = "Windows не нашла файл или папку.\n" + advice;
             else
                 step = advice;
-            return new Diagnostic(code, action + " " + step, Details(error));
+            return new Diagnostic(code, action + "\n" + step, Details(error));
         }
     }
 
@@ -205,7 +212,7 @@ namespace Govori
         }
 
         private static string HideKey(string text, string key)
-        { return String.IsNullOrEmpty(key) ? text : text.Replace(key, "[ключ скрыт]"); }
+        { return String.IsNullOrEmpty(key) ? text : text.Replace(key, "[redacted]"); }
 
         private static Diagnostic Crashed(int exitCode, string detail)
         {

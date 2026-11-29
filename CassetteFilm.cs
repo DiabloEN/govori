@@ -4,13 +4,15 @@ using System.Windows.Media;
 
 namespace Govori
 {
-    // A silent cartoon. The legs, arms, face and props have independent pose tracks.
+    // The same drawing is used for the interactive stance and the cartoon poses.
     internal sealed class CassetteFilm : FrameworkElement
     {
         internal const int Frames = 52;
         internal const int Fps = 12;
         private int frame = -1;
         private double stageLeft, stageRight = 390;
+        private Vector idleGaze;
+        private double idleLean, idleWhistle = -1;
 
         private static readonly Brush Ink = ColorBrush("#181715");
         private static readonly Brush Cream = ColorBrush("#FFF4DB");
@@ -45,17 +47,23 @@ namespace Govori
         private static readonly Geometry EyeOpen = Path("M-8,-19 C3,-22 12,-13 15,-2 C20,9 14,20 6,22 C-5,25 -14,17 -16,5 C-19,-6 -17,-15 -8,-19 Z");
         private static readonly Geometry EyeNarrow = Path("M-15,-13 Q0,-13 16,2 C17,11 13,18 6,20 C-7,23 -17,13 -17,1 Z");
         private static readonly Geometry Pupil = Path("M-2,-12 C4,-13 8,-6 8,1 C8,7 5,12 1,12 C-5,13 -8,7 -8,2 L0,0 L-7,-5 Q-6,-11 -2,-12 Z");
+        private static readonly Geometry BrowsOpen = Path("M-51,-29 Q-44,-42 -23,-35 L-13,-27 Q-34,-32 -49,-25 Z M-3,-31 Q13,-47 31,-39 L37,-34 Q18,-35 1,-25 Z");
+        private static readonly Geometry BrowsNarrow = Path("M-49,-28 Q-35,-31 -10,-14 L-17,-12 Q-39,-22 -49,-22 Z M2,-16 Q17,-32 37,-33 L41,-27 Q24,-25 9,-13 Z");
         private static readonly Geometry Grin = Path("M-45,13 C-22,26 15,27 48,8 C40,37 17,44 -6,41 C-24,38 -40,25 -45,13 Z");
         private static readonly Geometry GrinTeeth = Path("M-42,15 C-16,28 15,24 44,11 L36,25 C14,39 -21,38 -37,25 Z");
         private static readonly Geometry GrinLines = Path("M-25,22 L-23,31 M-8,25 L-7,34 M10,24 L11,34 M26,20 L28,30");
         private static readonly Geometry GrinTongue = Path("M-15,36 Q1,31 19,37 Q1,42 -15,36 Z");
         private static readonly Geometry Grit = Path("M-32,25 Q-7,18 23,22 Q36,24 31,34 Q10,41 -17,35 Q-29,34 -32,25 Z");
         private static readonly Geometry GritLines = Path("M-26,29 Q0,31 28,28 M-12,22 L-12,35 M5,22 L5,37 M21,23 L21,35");
+        private static readonly Geometry WhistleMouth = Path("M-2,27 C-1,21 5,17 12,18 C19,18 22,22 20,28 C18,34 10,37 4,35 Q-2,34 -2,27 Z");
+        private static readonly Geometry WhistleCheeks = Path("M-20,23 Q-14,25 -10,23 M25,20 Q29,18 32,14");
+        private static readonly Geometry FirstNote = Path("M0,17 V1 L13,-2 V13 C13,17 10,19 7,18 C3,18 4,12 10,12 V4 L3,5 V17 C3,21 0,23 -3,22 C-7,22 -5,17 0,17 Z");
+        private static readonly Geometry SecondNote = Path("M0,13 V0 L9,-2 V2 L3,4 V13 C3,17 0,19 -3,18 C-6,17 -5,13 0,13 Z");
         private static readonly Geometry PaperBurst = Path("M318,41 L329,50 M340,34 L344,47 M362,44 L356,54");
         private static readonly Geometry CatchBurst = Path("M47,74 L54,93 M30,97 L44,104 M37,129 L45,123");
         private static readonly Geometry SnapBurst = Path("M110,38 L122,49 M128,28 L135,42 M226,29 L221,41");
 
-        private enum Face { Listen, Narrow, Wide, Grit, Blink, Grin }
+        private enum Face { Listen, Narrow, Wide, Grit, Blink, Grin, Whistle }
         private enum Glove { Open, Closed, Palm }
 
         private sealed class Pose
@@ -114,6 +122,23 @@ namespace Govori
 
         internal CassetteFilm() { Width = 390; Height = 255; }
 
+        internal void SetIdle(Point? pointer, double whistleTime)
+        {
+            Vector direction = pointer.GetValueOrDefault(Keys[0].Body) - Keys[0].Body;
+            direction /= Math.Max(95, direction.Length);
+            double lean = whistleTime < 0 ? 5 * direction.X : 0;
+            var local = Matrix.Identity;
+            local.Rotate(-lean);
+            Vector aim = local.Transform(direction);
+            var gaze = new Vector(8 * aim.X, 5.5 * aim.Y);
+            if (frame < 0 && gaze == idleGaze && lean == idleLean && whistleTime == idleWhistle) return;
+            frame = -1;
+            idleGaze = gaze;
+            idleLean = lean;
+            idleWhistle = whistleTime;
+            InvalidateVisual();
+        }
+
         internal void SetStageEdges(double left, double right)
         {
             if (Math.Abs(stageLeft - left) < .1 && Math.Abs(stageRight - right) < .1) return;
@@ -132,14 +157,20 @@ namespace Govori
 
         protected override void OnRender(DrawingContext draw)
         {
-            int tick = Math.Max(0, frame);
+            Background(draw, frame);
+            if (frame < 0)
+            {
+                DrawIdle(draw);
+                return;
+            }
+
+            int tick = frame;
             Pose pose = Sample(tick);
             var matrix = Matrix.Identity;
             matrix.Scale(pose.Width, pose.Height);
             matrix.Rotate(pose.Angle);
             matrix.Translate(pose.Body.X, pose.Body.Y);
 
-            Background(draw, tick);
             draw.DrawEllipse(Floor, null, P(195, 233), tick == 23 ? 67 : 113, tick == 23 ? 4 : 9);
             if (tick >= 25 && tick <= 33) DrawPaper(draw, pose);
             Limb(draw, Leg, matrix.Transform(P(-43, 44)), pose.LeftFoot, -23, -22);
@@ -152,7 +183,7 @@ namespace Govori
             Limb(draw, Arm, matrix.Transform(P(73, -12)), pose.Right, 37, 19);
             draw.PushTransform(new MatrixTransform(matrix));
             DrawBody(draw);
-            DrawFace(draw, pose.Expression, tick >= 26 && tick <= 46);
+            DrawFace(draw, pose.Expression, new Vector(tick >= 26 && tick <= 46 ? 8 : -8, 0));
             draw.Pop();
             if (tick >= 34 && tick < 50)
             {
@@ -164,6 +195,54 @@ namespace Govori
             if (tick >= 10 && tick <= 13) draw.DrawGeometry(null, Detail, CatchBurst);
             if (tick == 23 || tick == 24) draw.DrawGeometry(null, Detail, SnapBurst);
             if (tick >= 34 && tick <= 37) draw.DrawGeometry(null, Detail, PaperBurst);
+        }
+
+        private void DrawIdle(DrawingContext draw)
+        {
+            bool whistling = idleWhistle >= 0;
+            double dip = whistling ? (1 - Math.Cos(idleWhistle * 2 * Math.PI * .82)) / 2 : 0;
+            Pose stance = Keys[0];
+            var matrix = Matrix.Identity;
+            matrix.RotateAt(idleLean, 0, 43);
+            matrix.Translate(stance.Body.X, stance.Body.Y + 3.5 * dip);
+
+            draw.DrawEllipse(Floor, null, P(195, 233), 113, 9);
+            IdleLeg(draw, matrix.Transform(P(-43, 44)), stance.LeftFoot, -1, dip);
+            IdleLeg(draw, matrix.Transform(P(43, 41)), stance.RightFoot, 1, dip);
+            DrawShoe(draw, stance.LeftFoot, true, -6);
+            DrawShoe(draw, stance.RightFoot, false, 5);
+
+            Point leftHand = matrix.Transform(P(-77, 29)), rightHand = matrix.Transform(P(77, 26));
+            Limb(draw, Arm, matrix.Transform(P(-78, -7)), leftHand, -30, 8);
+            Limb(draw, Arm, matrix.Transform(P(76, -11)), rightHand, 30, 8);
+            draw.PushTransform(new MatrixTransform(matrix));
+            DrawBody(draw);
+            DrawFace(draw, whistling ? Face.Whistle : Face.Grin, idleGaze);
+            draw.Pop();
+            DrawHand(draw, HandTransform(leftHand, true, idleLean - 28), Glove.Closed);
+            DrawHand(draw, HandTransform(rightHand, false, idleLean + 25), Glove.Closed);
+
+            if (whistling)
+            {
+                double phase = (idleWhistle / 1.35) % 1;
+                FloatNote(draw, FirstNote, P(311, 103), phase);
+                FloatNote(draw, SecondNote, P(341, 86), (phase + .5) % 1);
+            }
+        }
+
+        private static void IdleLeg(DrawingContext draw, Point hip, Point foot, int side, double dip)
+        {
+            draw.DrawGeometry(null, Leg, Curve(hip, P(hip.X - side * (8 - 5 * dip), hip.Y + 25),
+                P(foot.X + side * (13 + 3 * dip), foot.Y - 24), foot));
+        }
+
+        private static void FloatNote(DrawingContext draw, Geometry note, Point origin, double phase)
+        {
+            draw.PushOpacity(Math.Sin(Math.PI * phase));
+            draw.PushTransform(new TranslateTransform(origin.X + 13 * phase, origin.Y - 16 * phase));
+            draw.DrawGeometry(Ink, null, note);
+            draw.Pop();
+            draw.Pop();
         }
 
         private static Pose Sample(int tick)
@@ -194,7 +273,7 @@ namespace Govori
             }
             draw.DrawGeometry(Lime, Detail, Path("M41,43 L47,57 L63,60 L51,70 L53,86 L39,78 L25,85 L28,70 L17,60 L32,58 Z"));
             draw.DrawGeometry(Cream, Fine, Path("M336,185 L341,197 L353,201 L341,206 L337,218 L331,206 L319,201 L331,197 Z"));
-            if (tick < 9)
+            if (tick >= 0 && tick < 9)
             {
                 double x = tick < 4 ? 10 : 17;
                 draw.PushTransform(new TranslateTransform(x, 0));
@@ -257,7 +336,7 @@ namespace Govori
             draw.DrawLine(Fine, P(-75, -15), P(70, -22));
         }
 
-        private static void DrawFace(DrawingContext draw, Face face, bool right)
+        private static void DrawFace(DrawingContext draw, Face face, Vector gaze)
         {
             if (face == Face.Blink)
             {
@@ -269,12 +348,9 @@ namespace Govori
 
             bool narrow = face == Face.Narrow || face == Face.Grit;
             bool wide = face == Face.Wide;
-            double look = right ? 8 : -8;
-            Eye(draw, -24, -3, narrow ? 12 : -7, wide, false, narrow, look);
-            Eye(draw, 17, -6, narrow ? -13 : 1, wide, true, narrow, look);
-            draw.DrawGeometry(Ink, null, narrow
-                ? Path("M-49,-28 Q-35,-31 -10,-14 L-17,-12 Q-39,-22 -49,-22 Z M2,-16 Q17,-32 37,-33 L41,-27 Q24,-25 9,-13 Z")
-                : Path("M-51,-29 Q-44,-42 -23,-35 L-13,-27 Q-34,-32 -49,-25 Z M-3,-31 Q13,-47 31,-39 L37,-34 Q18,-35 1,-25 Z"));
+            Eye(draw, -24, -3, narrow ? 12 : -7, wide, false, narrow, gaze);
+            Eye(draw, 17, -6, narrow ? -13 : 1, wide, true, narrow, gaze);
+            draw.DrawGeometry(Ink, null, narrow ? BrowsNarrow : BrowsOpen);
             if (face == Face.Grin)
             {
                 draw.DrawGeometry(Ink, Detail, Grin);
@@ -292,13 +368,19 @@ namespace Govori
                 draw.DrawEllipse(Ink, null, P(4, 28), 13, 12);
                 draw.DrawEllipse(Pink, null, P(5, 34), 6, 3);
             }
+            else if (face == Face.Whistle)
+            {
+                draw.DrawGeometry(Pink, Fine, WhistleMouth);
+                draw.DrawEllipse(Ink, null, P(12, 26), 5, 3.7);
+                draw.DrawGeometry(null, Fine, WhistleCheeks);
+            }
             else
             {
                 draw.DrawGeometry(null, Detail, Path("M-24,23 Q-9,34 13,25 M10,21 Q16,23 18,27"));
             }
         }
 
-        private static void Eye(DrawingContext draw, double x, double y, double angle, bool wide, bool mirror, bool narrow, double look)
+        private static void Eye(DrawingContext draw, double x, double y, double angle, bool wide, bool mirror, bool narrow, Vector gaze)
         {
             var m = Matrix.Identity;
             if (mirror && narrow) m.Scale(-1, 1);
@@ -309,7 +391,7 @@ namespace Govori
             Geometry eye = narrow ? EyeNarrow : EyeOpen;
             draw.DrawGeometry(Cream, Detail, eye);
             draw.PushClip(eye);
-            draw.PushTransform(new TranslateTransform(mirror && narrow ? -look : look, narrow ? 5 : 1));
+            draw.PushTransform(new TranslateTransform(mirror && narrow ? -gaze.X : gaze.X, (narrow ? 5 : 1) + gaze.Y));
             draw.DrawGeometry(Ink, null, Pupil);
             draw.Pop();
             draw.Pop();

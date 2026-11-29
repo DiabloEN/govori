@@ -10,7 +10,7 @@ AppId={{505DF8D8-FC8C-4F50-B8C5-EC0B97A9E307}
 AppName=ГОВОРИ!
 AppVersion={#GovoriVersion}
 VersionInfoCompany=Govori contributors
-VersionInfoDescription=ГОВОРИ! — установщик
+VersionInfoDescription=GOVORI! Setup
 VersionInfoVersion={#GovoriVersion}.0
 AppPublisher=Govori contributors
 AppPublisherURL=https://github.com/DiabloEN/govori
@@ -25,6 +25,8 @@ DisableWelcomePage=yes
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 ShowLanguageDialog=no
+LanguageDetectionMethod=uilanguage
+UsePreviousLanguage=no
 UninstallDisplayIcon={app}\Govori.exe
 SetupIconFile=Govori.ico
 OutputBaseFilename=Govori-Setup
@@ -33,7 +35,12 @@ Compression=lzma2/fast
 SolidCompression=yes
 
 [Languages]
+Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
+
+[CustomMessages]
+en.LaunchGovori=Launch GOVORI!
+ru.LaunchGovori=Открыть «ГОВОРИ!»
 
 [Files]
 Source: "{#PackageRoot}\Govori.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -49,4 +56,4 @@ Source: "{#PackageRoot}\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversi
 Name: "{autoprograms}\ГОВОРИ!"; Filename: "{app}\Govori.exe"; WorkingDir: "{app}"
 
 [Run]
-Filename: "{app}\Govori.exe"; Description: "Открыть «ГОВОРИ!»"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Govori.exe"; Description: "{cm:LaunchGovori}"; Flags: nowait postinstall skipifsilent

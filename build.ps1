@@ -15,12 +15,12 @@ foreach ($name in @('System.Xaml', 'System.Security', 'System.Web.Extensions', '
 foreach ($name in @('PresentationFramework', 'PresentationCore', 'WindowsBase', 'UIAutomationTypes')) {
     $options += '/reference:' + (Join-Path $wpf "$name.dll")
 }
-foreach ($name in @('Main.xaml', 'Mascot.xaml', 'Logo.xaml', 'engine.py')) {
+foreach ($name in @('Main.xaml', 'Logo.xaml', 'engine.py', 'locale-en.json')) {
     $options += '/resource:' + (Join-Path $PSScriptRoot $name) + ",$name"
 }
 $icon = Join-Path $PSScriptRoot 'Govori.ico'
 if (Test-Path -LiteralPath $icon) { $options += "/win32icon:$icon" }
-$options += @('App.cs', 'CassetteFilm.cs', 'IdleMascot.cs', 'Cloud.cs', 'GpuInfo.cs', 'Runtime.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$options += @('App.cs', 'CassetteFilm.cs', 'IdleMascot.cs', 'Cloud.cs', 'GpuInfo.cs', 'Runtime.cs', 'UiLanguage.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
 if ($ExtraSource) { $options += $ExtraSource }
 & (Join-Path $framework 'csc.exe') @options
 if ($LASTEXITCODE -ne 0) { throw "Compiler exited with code $LASTEXITCODE" }

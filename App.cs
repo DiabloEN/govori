@@ -24,21 +24,24 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("ГОВОРИ!")]
 [assembly: AssemblyDescription("Расшифровка аудио и видео")]
-[assembly: AssemblyFileVersion("1.3.3.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
 
 namespace Govori
 {
     public sealed class Job : INotifyPropertyChanged
     {
-        private string label;
+        private UiMessage label;
         private string error;
         public string Id { get; set; }
         public string Name { get; set; }
         public string Path { get; set; }
         public string Model { get; set; }
         public decimal? Cost { get; set; }
-        public string Label { get { return label; } set { label = value; Changed("Label"); } }
-        public string Error { get { return error; } set { error = value; Changed("Error"); } }
+        public string Label { get { return label == null ? null : label.ToString(); } set { SetLabel(value); } }
+        public string Error { get { return Diagnostic.Display(error); } set { error = value; Changed("Error"); } }
+        internal string RawError { get { return error; } }
+        internal void SetLabel(string text, params object[] args) { label = new UiMessage(text, args); Changed("Label"); }
+        internal void LanguageChanged() { Changed("Label"); Changed("Error"); }
         public event PropertyChangedEventHandler PropertyChanged;
         private void Changed(string property) { if (PropertyChanged != null) PropertyChanged(this, new PropertyChangedEventArgs(property)); }
     }
@@ -55,7 +58,8 @@ namespace Govori
                 catch (AbandonedMutexException) { owned = true; }
                 if (!owned)
                 {
-                    MessageBox.Show("ГОВОРИ! уже запущено. Перетащите файлы в открытое окно.", "ГОВОРИ!");
+                    UiLanguage.Load(Path.Combine(Desktop.DefaultDataDirectory, "ui-language.txt"));
+                    MessageBox.Show(UiLanguage.Text("ГОВОРИ! уже запущено. Перетащите файлы в открытое окно."), "ГОВОРИ!");
                     return;
                 }
                 try
@@ -67,7 +71,7 @@ namespace Govori
                 catch (Exception error)
                 {
                     var failure = error as Diagnostic ?? new Diagnostic("APP-STARTUP", "ГОВОРИ! не смогло открыть окно или продолжить работу. Перезапустите приложение. Если сбой повторится, скопируйте сообщение сочетанием Ctrl+C.", Diagnostic.Details(error));
-                    MessageBox.Show(failure.Message, "ГОВОРИ!", MessageBoxButton.OK, MessageBoxImage.Error);
+                    MessageBox.Show(Diagnostic.Display(failure.Message), "ГОВОРИ!", MessageBoxButton.OK, MessageBoxImage.Error);
                 }
                 finally { mutex.ReleaseMutex(); }
             }
@@ -91,31 +95,38 @@ namespace Govori
         private readonly DispatcherTimer animation;
         private readonly IdleMascot idleMascot;
         private readonly CassetteFilm film = new CassetteFilm();
-        private readonly Viewbox filmView;
         private CancellationTokenSource stop;
         private CloudModel[] models = new CloudModel[0];
         private Job active;
         private bool closing;
         private bool cloudBusy;
         private bool cloudLoaded;
-        private string cloudStatus;
+        private UiMessage cloudStatus;
+        private UiMessage footer = new UiMessage("Временное аудио хранится только в памяти");
+        private string hero = "ГОТОВ К РАБОТЕ";
+        private string progressName = "Ход распознавания";
         private string statusDiagnostic;
         private string cloudDiagnostic;
         private GpuInfo gpu;
         private Task<GpuInfo> gpuTask;
         private string historyPath { get { return Path.Combine(data, "history"); } }
         private string keyPath { get { return Path.Combine(data, "openai.dpapi"); } }
+        private string languagePath { get { return Path.Combine(data, "ui-language.txt"); } }
+        internal static string DefaultDataDirectory
+        { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Govori"); } }
         internal Window Window { get; private set; }
 
         internal Desktop(string[] files, string dataDirectory = null)
         {
-            data = dataDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Govori");
+            data = dataDirectory ?? DefaultDataDirectory;
+            UiLanguage.Load(languagePath);
             Window = (Window)Load("Main.xaml");
+            UiLanguage.Apply(Window);
             Window.Icon = LogoImage(64);
             Get<ContentControl>("HeaderLogo").Content = Load("Logo.xaml");
-            idleMascot = new IdleMascot((Viewbox)Load("Mascot.xaml"));
-            filmView = new Viewbox { Child = film, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            Get<ContentControl>("MascotHost").Content = idleMascot.View;
+            idleMascot = new IdleMascot(film);
+            Get<ContentControl>("MascotHost").Content = new Viewbox
+            { Child = film, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             foreach (int height in WaveHeights)
             {
                 var bar = new Rectangle { Width = 4, Height = height, Fill = Ink, RadiusX = 1.5, RadiusY = 1.5 };
@@ -127,6 +138,15 @@ namespace Govori
             animation = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(42) };
             animation.Tick += (s, e) => Animate();
 
+            var languageMenu = Get<Button>("UiLanguageButton");
+            languageMenu.Click += (s, e) =>
+            {
+                languageMenu.ContextMenu.PlacementTarget = languageMenu;
+                languageMenu.ContextMenu.IsOpen = true;
+            };
+            foreach (MenuItem item in languageMenu.ContextMenu.Items)
+                item.Click += (s, e) => ChangeInterfaceLanguage((string)((MenuItem)s).Tag);
+            RefreshLanguageMenu();
             Get<Button>("MinButton").Click += (s, e) => Window.WindowState = WindowState.Minimized;
             Get<Button>("MaxButton").Click += (s, e) => Window.WindowState = Window.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
             Get<Button>("CloseButton").Click += (s, e) => Window.Close();
@@ -138,8 +158,8 @@ namespace Govori
                 if (e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.Control) { PickFiles(); e.Handled = true; }
             };
             Window.PreviewDragOver += OnDrag;
-            Window.PreviewMouseMove += (s, e) => { if (stop == null) idleMascot.PointAt(e.GetPosition(idleMascot.Art)); };
-            Window.MouseLeave += (s, e) => idleMascot.PointAt(null);
+            Window.PreviewMouseMove += (s, e) => { if (stop == null) idleMascot.PointAt(e.GetPosition(film)); };
+            Window.MouseLeave += (s, e) => { if (stop == null) idleMascot.PointAt(null); };
             Window.DragLeave += (s, e) => BrushDrop(false);
             Window.PreviewDrop += OnDrop;
             Window.Closing += OnClose;
@@ -155,7 +175,7 @@ namespace Govori
             Get<Button>("SettingsButton").Click += async (s, e) => { if (EditKey()) await ReloadModels(true); };
             Get<Button>("RunButton").Click += async (s, e) => await RunQueue();
             Get<Button>("RemoveButton").Click += (s, e) => { if (Selected != null && Selected != active) { queue.Remove(Selected); Refresh(); } };
-            Get<Button>("ErrorButton").Click += (s, e) => ShowDiagnostic(Selected.Error);
+            Get<Button>("ErrorButton").Click += (s, e) => ShowDiagnostic(Selected.RawError);
             Get<Button>("StatusError").Click += (s, e) => ShowDiagnostic(statusDiagnostic);
             Get<Button>("CleanButton").Click += (s, e) => Clean();
             Get<Button>("ViewButton").Click += (s, e) => ViewText();
@@ -196,28 +216,80 @@ namespace Govori
         private string TextPath(Job job) { return Path.Combine(historyPath, job.Id + ".txt"); }
         private string RecordPath(Job job) { return Path.Combine(historyPath, job.Id + ".json"); }
         private static Brush MakeBrush(string hex) { return (Brush)new BrushConverter().ConvertFromString(hex); }
-        private void SetStatus(string message)
+        private void RefreshLanguageMenu()
         {
+            var button = Get<Button>("UiLanguageButton");
+            button.Content = UiLanguage.Current.ToUpperInvariant() + " ▾";
+            foreach (MenuItem item in button.ContextMenu.Items)
+                item.IsChecked = (string)item.Tag == UiLanguage.Current;
+        }
+
+        private void ChangeInterfaceLanguage(string language)
+        {
+            if (language != UiLanguage.Current)
+            {
+                UiLanguage.Select(language);
+                UiLanguage.Apply(Window);
+                foreach (Job job in queue.Concat(history)) job.LanguageChanged();
+                foreach (CloudModel model in models) model.LanguageChanged();
+                RefreshList();
+                RefreshGpuButton();
+                SetHero(hero);
+                SetProgressName(progressName);
+                RefreshFooter();
+                try { Store.Write(languagePath, Utf8.GetBytes(language)); }
+                catch (Exception error)
+                {
+                    ShowDiagnostic(new Diagnostic("UI-LANGUAGE-SAVE", "Выбранный язык действует до закрытия приложения. Не удалось сохранить настройку Windows.", Diagnostic.Details(error)).Message);
+                }
+            }
+            RefreshLanguageMenu();
+        }
+
+        private void SetStatus(string format, params object[] args) { SetStatus(new UiMessage(format, args)); }
+
+        private void SetStatus(UiMessage message)
+        {
+            footer = message;
             statusDiagnostic = null;
-            Get<Button>("StatusError").Visibility = Visibility.Collapsed;
-            Get<TextBlock>("FooterStatus").Text = message;
-            Get<TextBlock>("FooterStatus").ToolTip = message;
+            RefreshFooter();
         }
 
         private void SetFailure(string message)
         {
-            SetStatus(Diagnostic.Summary(message));
             statusDiagnostic = message;
-            Get<Button>("StatusError").Visibility = Visibility.Visible;
+            RefreshFooter();
         }
 
-        private void Warn(string message) { MessageBox.Show(Window, message, "ГОВОРИ!", MessageBoxButton.OK, MessageBoxImage.Information); }
+        private void RefreshFooter()
+        {
+            string display = statusDiagnostic == null ? footer.ToString() :
+                Diagnostic.Display(Diagnostic.Summary(statusDiagnostic)).Replace('\n', ' ');
+            Get<TextBlock>("FooterStatus").Text = display;
+            Get<TextBlock>("FooterStatus").ToolTip = display;
+            Get<Button>("StatusError").Visibility = statusDiagnostic == null ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        private void SetHero(string state)
+        {
+            hero = state;
+            Get<TextBlock>("HeroStatus").Text = UiLanguage.Text(state);
+        }
+
+        private void SetProgressName(string name)
+        {
+            progressName = name;
+            AutomationProperties.SetName(Get<ProgressBar>("Progress"), UiLanguage.Text(name));
+        }
+
+        private void Warn(string message) { MessageBox.Show(Window, UiLanguage.Text(message), "ГОВОРИ!", MessageBoxButton.OK, MessageBoxImage.Information); }
 
         private void ShowDiagnostic(string message, Window owner = null)
         {
             if (String.IsNullOrWhiteSpace(message)) return;
+            string display = Diagnostic.Display(message);
             var panel = new DockPanel { Margin = new Thickness(16) };
-            Window dialog = Dialog("Диагностика · ГОВОРИ!", 635, 300, panel);
+            Window dialog = Dialog(UiLanguage.Text("Диагностика · ГОВОРИ!"), 635, 300, panel);
             if (owner != null) dialog.Owner = owner;
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
             DockPanel.SetDock(actions, Dock.Bottom);
@@ -225,17 +297,17 @@ namespace Govori
             Button copy = null;
             copy = DialogButton("Копировать диагностику", () =>
             {
-                try { Clipboard.SetText(message); copy.Content = "Скопировано"; }
+                try { Clipboard.SetText(display); copy.Content = UiLanguage.Text("Скопировано"); }
                 catch (System.Runtime.InteropServices.ExternalException)
                 {
-                    MessageBox.Show(dialog, "Буфер обмена занят. Повторите копирование.", "ГОВОРИ!");
+                    MessageBox.Show(dialog, UiLanguage.Text("Буфер обмена занят. Повторите копирование."), "ГОВОРИ!");
                 }
             }, Lime);
             actions.Children.Add(copy);
             Button close = DialogButton("Закрыть", dialog.Close);
             close.IsCancel = true;
             actions.Children.Add(close);
-            panel.Children.Add(new TextBox { Text = message, IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
+            panel.Children.Add(new TextBox { Text = display, IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(9) });
             dialog.ShowDialog();
         }
@@ -248,8 +320,8 @@ namespace Govori
             Get<ListBox>("JobsList").ItemsSource = IsQueue ? queue : history;
             Get<StackPanel>("QueueActions").Visibility = IsQueue ? Visibility.Visible : Visibility.Collapsed;
             Get<StackPanel>("DoneActions").Visibility = IsQueue ? Visibility.Collapsed : Visibility.Visible;
-            Get<TextBlock>("EmptyTitle").Text = IsQueue ? "ОЧЕРЕДЬ ПУСТА" : "ИСТОРИЯ ПУСТА";
-            Get<TextBlock>("EmptyDetail").Text = IsQueue ? "Добавьте запись, чтобы начать" : "Здесь появится готовый текст";
+            Get<TextBlock>("EmptyTitle").Text = UiLanguage.Text(IsQueue ? "ОЧЕРЕДЬ ПУСТА" : "ИСТОРИЯ ПУСТА");
+            Get<TextBlock>("EmptyDetail").Text = UiLanguage.Text(IsQueue ? "Добавьте запись, чтобы начать" : "Здесь появится готовый текст");
             Refresh();
         }
 
@@ -267,8 +339,8 @@ namespace Govori
         {
             bool running = stop != null;
             Job selected = Selected;
-            Get<RadioButton>("QueueTab").Content = "Очередь  " + queue.Count;
-            Get<RadioButton>("DoneTab").Content = "Готовые  " + history.Count;
+            Get<RadioButton>("QueueTab").Content = UiLanguage.Format("Очередь  {0}", queue.Count);
+            Get<RadioButton>("DoneTab").Content = UiLanguage.Format("Готовые  {0}", history.Count);
             Get<StackPanel>("EmptyState").Visibility = (IsQueue ? queue.Count : history.Count) == 0 ? Visibility.Visible : Visibility.Collapsed;
             Get<Button>("RemoveButton").IsEnabled = selected != null && selected != active;
             Get<Button>("ErrorButton").Visibility = selected != null && selected.Error != null ? Visibility.Visible : Visibility.Collapsed;
@@ -278,9 +350,9 @@ namespace Govori
             Get<Button>("SaveButton").IsEnabled = text;
             Get<Button>("DeleteTextButton").IsEnabled = text;
             Get<Button>("ForgetButton").IsEnabled = selected != null && !text;
-            Get<Button>("ForgetButton").ToolTip = text ? "Сначала удалите текст отдельной кнопкой" : null;
+            Get<Button>("ForgetButton").ToolTip = text ? UiLanguage.Text("Сначала удалите текст отдельной кнопкой") : null;
             Get<Button>("RunButton").IsEnabled = !running || !stop.IsCancellationRequested;
-            Get<Button>("RunButton").Content = running ? "■  Остановить" : "▶  Распознать";
+            Get<Button>("RunButton").Content = UiLanguage.Text(running ? "■  Остановить" : "▶  Распознать");
             Get<Button>("RunButton").Background = running ? Pink : Lime;
             Get<Button>("SettingsButton").IsEnabled = !running && !cloudBusy;
             Get<Button>("GpuSetup").IsEnabled = !running;
@@ -294,7 +366,8 @@ namespace Govori
         private static OpenFileDialog FilePicker()
         {
             return new OpenFileDialog {
-                Filter = "Аудио и видео|*.wav;*.mp3;*.m4a;*.mp4;*.mov;*.mkv;*.aac;*.webm;*.ogg;*.opus;*.flac;*.wma;*.avi;*.m4v;*.ts;*.aiff;*.m4b|Все файлы|*.*" };
+                Filter = UiLanguage.Text("Аудио и видео") + "|*.wav;*.mp3;*.m4a;*.mp4;*.mov;*.mkv;*.aac;*.webm;*.ogg;*.opus;*.flac;*.wma;*.avi;*.m4v;*.ts;*.aiff;*.m4b|" +
+                    UiLanguage.Text("Все файлы") + "|*.*" };
         }
 
         private void PickFiles()
@@ -308,7 +381,7 @@ namespace Govori
 
         private void OnDrag(object sender, DragEventArgs e)
         {
-            if (stop == null) idleMascot.PointAt(e.GetPosition(idleMascot.Art));
+            if (stop == null) idleMascot.PointAt(e.GetPosition(film));
             bool files = e.Data.GetDataPresent(DataFormats.FileDrop);
             e.Effects = files ? DragDropEffects.Copy : DragDropEffects.None;
             BrushDrop(files);
@@ -343,8 +416,9 @@ namespace Govori
             {
                 if (unavailable > 0)
                     SetFailure(new Diagnostic("AUDIO-ADD", "Часть файлов недоступна. Проверьте, что выбрали аудио или видео и файлы скачаны на компьютер.",
-                        "Добавлено файлов · " + count + "\nПропущено недоступных файлов или папок · " + unavailable).Message);
-                else SetStatus(count == 0 ? "Эти файлы уже в очереди" : "Добавлено файлов: " + count);
+                        "Added: " + count + " · Unavailable: " + unavailable).Message);
+                else if (count == 0) SetStatus("Эти файлы уже в очереди");
+                else SetStatus("Добавлено файлов: {0}", count);
             }
             Refresh();
         }
@@ -357,7 +431,7 @@ namespace Govori
             if (File.Exists(job.Path)) return job.Path;
             var dialog = FilePicker();
             dialog.FileName = job.Name;
-            dialog.Title = "Укажите исходную запись";
+            dialog.Title = UiLanguage.Text("Укажите исходную запись");
             SetFailure(new Diagnostic("AUDIO-MISSING", "Исходная запись перемещена или недоступна. Укажите, где она находится сейчас.", job.Name).Message);
             try { return dialog.ShowDialog(Window) == true ? dialog.FileName : null; }
             catch (Exception error)
@@ -371,17 +445,22 @@ namespace Govori
         {
             if (gpuTask != null) return await gpuTask;
             if (gpu != null && !force) return gpu;
-            var button = Get<Button>("GpuSetup");
-            button.Content = "Проверка GPU…";
             gpuTask = ReadGpu();
+            RefreshGpuButton();
             try { gpu = await gpuTask; }
             finally { gpuTask = null; }
-            button.Content = gpu.Ready ? "О видеокарте" : "Настроить GPU";
-            button.ToolTip = gpu.Reason ?? gpu.Name;
-            var radio = Get<RadioButton>("GpuMode");
-            radio.Content = gpu.ButtonLabel;
-            radio.ToolTip = gpu.Name;
+            RefreshGpuButton();
             return gpu;
+        }
+
+        private void RefreshGpuButton()
+        {
+            var button = Get<Button>("GpuSetup");
+            button.Content = UiLanguage.Text(gpuTask != null ? "Проверка GPU…" : gpu != null && gpu.Ready ? "О видеокарте" : "Настроить GPU");
+            button.ToolTip = gpu == null ? null : Diagnostic.Display(gpu.Reason) ?? gpu.Name;
+            var radio = Get<RadioButton>("GpuMode");
+            radio.Content = gpu == null ? "NVIDIA · GPU" : gpu.ButtonLabel;
+            radio.ToolTip = gpu == null ? null : gpu.Name;
         }
 
         private async Task<GpuInfo> ReadGpu()
@@ -398,7 +477,7 @@ namespace Govori
         {
             if (closing) return;
             var stack = new StackPanel { Margin = new Thickness(18) };
-            Window dialog = Dialog("Настройка GPU", 660, 328, stack);
+            Window dialog = Dialog(UiLanguage.Text("Настройка GPU"), 660, 328, stack);
             dialog.ResizeMode = ResizeMode.NoResize;
             var name = new TextBlock { FontWeight = FontWeights.Bold, FontSize = 22, TextWrapping = TextWrapping.Wrap };
             var details = new TextBlock { TextWrapping = TextWrapping.Wrap, MinHeight = 85, Margin = new Thickness(0, 6, 0, 6) };
@@ -416,10 +495,12 @@ namespace Govori
             Action<GpuInfo> show = status =>
             {
                 name.Text = status.Name ?? "NVIDIA · GPU";
-                details.Text = (status.Name == null ? "" : "Compute Capability " + status.Capability +
-                    "  ·  Память " + status.VideoMemory + " МБ\n") +
-                    (status.Ready ? "CUDA и cuDNN загружаются. Модель Whisper " + status.Model +
-                        (status.Cached ? " уже на диске." : " скачается при первом нажатии «Распознать».") : status.Reason);
+                details.Text = (status.Name == null ? "" : UiLanguage.Format("Compute Capability {0}  ·  Память {1} МБ",
+                    status.Capability, status.VideoMemory) + "\n") +
+                    (status.Ready ? UiLanguage.Format(status.Cached
+                        ? "CUDA и cuDNN загружаются. Модель Whisper {0} уже на диске."
+                        : "CUDA и cuDNN загружаются. Модель Whisper {0} скачается при первом нажатии «Распознать».", status.Model)
+                        : Diagnostic.Display(status.Reason));
                 cuda.Visibility = cudnn.Visibility = status.State == "missing" || status.State == "broken"
                     ? Visibility.Visible : Visibility.Collapsed;
                 driver.Visibility = status.Ready ? Visibility.Collapsed : Visibility.Visible;
@@ -431,7 +512,7 @@ namespace Govori
             recheck = DialogButton("Проверить снова", async () =>
             {
                 recheck.IsEnabled = false;
-                details.Text = "Проверяю драйвер и библиотеки…";
+                details.Text = UiLanguage.Text("Проверяю драйвер и библиотеки…");
                 show(await EnsureGpu(true));
                 recheck.IsEnabled = true;
             });
@@ -504,12 +585,12 @@ namespace Govori
             string mode = model == null ? "gpu" : "api";
             string language = Convert.ToString(((ComboBoxItem)Get<ComboBox>("Language").SelectedItem).Tag);
             var progress = Get<ProgressBar>("Progress");
-            var heroStatus = Get<TextBlock>("HeroStatus");
             var failures = new List<Job>();
             Job last = null;
             stop = new CancellationTokenSource();
             Get<RadioButton>("QueueTab").IsChecked = true;
-            heroStatus.Text = "РАСПОЗНАЮ РЕЧЬ";
+            SetHero("РАСПОЗНАЮ РЕЧЬ");
+            SetProgressName("Ход распознавания");
             idleMascot.Pause();
             if (SystemParameters.ClientAreaAnimation)
             {
@@ -528,7 +609,7 @@ namespace Govori
                     job.Error = null;
                     job.Label = "Распознаю…";
                     Get<ListBox>("JobsList").SelectedItem = job;
-                    SetStatus(job.Name + "  ·  Подготовка…");
+                    SetStatus("{0}  ·  Подготовка…", job.Name);
                     progress.IsIndeterminate = true;
                     progress.Value = 0;
                     decimal seconds = 0;
@@ -542,16 +623,19 @@ namespace Govori
                                 switch (Convert.ToString(message["kind"]))
                                 {
                                     case "stage":
-                                        object activity;
-                                        bool download = message.TryGetValue("activity", out activity) && Convert.ToString(activity) == "download";
-                                        heroStatus.Text = download ? "СКАЧИВАЮ WHISPER" : "РАСПОЗНАЮ РЕЧЬ";
-                                        AutomationProperties.SetName(progress, download ? "Загрузка Whisper" : "Ход распознавания");
-                                        SetStatus(job.Name + "  ·  " + message["status"]);
-                                        if (download)
+                                        string activity = Convert.ToString(message["activity"]);
+                                        if (activity == "download")
                                         {
                                             gpu = null;
                                             job.Label = "Скачиваю Whisper…";
+                                            SetStatus("{0}  ·  {1}", job.Name, new UiMessage("Скачиваю Whisper {0}…", message["model"]));
                                         }
+                                        else if (activity == "load")
+                                            SetStatus("{0}  ·  {1}", job.Name, new UiMessage("Открываю Whisper {0} на GPU…", message["model"]));
+                                        else if (activity == "chunk")
+                                            SetStatus("{0}  ·  {1}", job.Name, new UiMessage("Часть {0} · {1} – {2}", message["index"], message["start"], message["end"]));
+                                        SetHero(activity == "download" ? "СКАЧИВАЮ WHISPER" : "РАСПОЗНАЮ РЕЧЬ");
+                                        SetProgressName(activity == "download" ? "Загрузка Whisper" : "Ход распознавания");
                                         progress.IsIndeterminate = true;
                                         break;
                                     case "download":
@@ -563,7 +647,7 @@ namespace Govori
                                             progress.IsIndeterminate = false;
                                             progress.Value = downloaded;
                                             job.Label = "Whisper · " + downloaded + "%";
-                                            SetStatus("Whisper  ·  " + ModelSize(received) + " из " + ModelSize(total));
+                                            SetStatus("Whisper  ·  {0} из {1}", ModelSize(received), ModelSize(total));
                                         }
                                         break;
                                     case "done":
@@ -573,7 +657,7 @@ namespace Govori
                                     case "progress":
                                         int percent = Convert.ToInt32(message["value"]);
                                         progress.IsIndeterminate = percent < 0;
-                                        if (percent >= 0) { progress.Value = percent; job.Label = "Распознаю · " + percent + "%"; }
+                                        if (percent >= 0) { progress.Value = percent; job.SetLabel("Распознаю · {0}%", percent); }
                                         break;
                                 }
                             }, stop.Token);
@@ -596,9 +680,9 @@ namespace Govori
                         job.Error = (error as Diagnostic ?? new Diagnostic("JOB-UNEXPECTED", "Распознавание прервалось. Повторите задание. Если ошибка повторится, скопируйте диагностику для поиска.", Diagnostic.Details(error))).Message;
                         job.Label = "Ошибка";
                         failures.Add(job);
-                        if (Diagnostic.HasCodePrefix(job.Error, "ENGINE-") || Diagnostic.HasCodePrefix(job.Error, "WHISPER-") ||
-                            Diagnostic.HasCodePrefix(job.Error, "GPU-") || Diagnostic.HasCodePrefix(job.Error, "HISTORY-") ||
-                            (model != null && !Diagnostic.HasCodePrefix(job.Error, "AUDIO-"))) break;
+                        if (Diagnostic.HasCodePrefix(job.RawError, "ENGINE-") || Diagnostic.HasCodePrefix(job.RawError, "WHISPER-") ||
+                            Diagnostic.HasCodePrefix(job.RawError, "GPU-") || Diagnostic.HasCodePrefix(job.RawError, "HISTORY-") ||
+                            (model != null && !Diagnostic.HasCodePrefix(job.RawError, "AUDIO-"))) break;
                     }
                 }
             }
@@ -610,7 +694,6 @@ namespace Govori
                 stop = null;
                 animation.Stop();
                 motionTime.Reset();
-                Get<ContentControl>("MascotHost").Content = idleMascot.View;
                 Animate();
                 if (!closing)
                 {
@@ -619,20 +702,21 @@ namespace Govori
                     {
                         Get<RadioButton>("QueueTab").IsChecked = true;
                         Get<ListBox>("JobsList").SelectedItem = failures[0];
-                        Get<TextBlock>("HeroStatus").Text = "ЕСТЬ ОШИБКА";
-                        SetStatus(Diagnostic.Summary(failures[0].Error));
+                        SetHero("ЕСТЬ ОШИБКА");
+                        SetFailure(failures[0].RawError);
                     }
                     else if (cancelled)
                     {
-                        Get<TextBlock>("HeroStatus").Text = "ОСТАНОВЛЕНО";
+                        SetHero("ОСТАНОВЛЕНО");
                         SetStatus("Остановлено. Задание можно запустить снова.");
                     }
                     else if (last != null)
                     {
                         Get<RadioButton>("DoneTab").IsChecked = true;
                         Get<ListBox>("JobsList").SelectedItem = last;
-                        Get<TextBlock>("HeroStatus").Text = "ТЕКСТ ГОТОВ";
-                        SetStatus(last.Cost.HasValue ? last.Model + "  ·  оценка " + CostLabel(last.Cost.Value) : "Обработка завершена. Текст сохранён в истории.");
+                        SetHero("ТЕКСТ ГОТОВ");
+                        if (last.Cost.HasValue) SetStatus("{0}  ·  оценка {1}", last.Model, CostLabel(last.Cost.Value));
+                        else SetStatus("Обработка завершена. Текст сохранён в истории.");
                     }
                     Refresh();
                 }
@@ -641,7 +725,7 @@ namespace Govori
 
         private void OnClose(object sender, CancelEventArgs e)
         {
-            if (stop != null && MessageBox.Show(Window, "Остановить очередь и закрыть приложение?", "ГОВОРИ!",
+            if (stop != null && MessageBox.Show(Window, UiLanguage.Text("Остановить очередь и закрыть приложение?"), "ГОВОРИ!",
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) { e.Cancel = true; return; }
             closing = true;
             idleMascot.Pause();
@@ -650,8 +734,7 @@ namespace Govori
 
         private void ResumeIdle()
         {
-            idleMascot.View.UpdateLayout();
-            idleMascot.Resume(Window.IsMouseOver ? (Point?)Mouse.GetPosition(idleMascot.Art) : null);
+            idleMascot.Resume(Window.IsMouseOver ? (Point?)Mouse.GetPosition(film) : null);
         }
 
         private void Animate()
@@ -668,9 +751,6 @@ namespace Govori
 
         internal void ShowFilmFrame(int frame)
         {
-            var host = Get<ContentControl>("MascotHost");
-            if (host.Content != filmView) host.Content = filmView;
-
             var stage = Get<Grid>("MascotStage");
             if (film.IsDescendantOf(stage))
             {
@@ -701,7 +781,7 @@ namespace Govori
             try
             {
                 string key = OpenAiKey();
-                if (!Cloud.ValidKey(key)) { cloudStatus = "Добавьте ключ в настройках, чтобы загрузить модели OpenAI"; return; }
+                if (!Cloud.ValidKey(key)) { cloudStatus = new UiMessage("Добавьте ключ в настройках, чтобы загрузить модели OpenAI"); return; }
                 if (IsApi) SetStatus("Запрашиваю модели OpenAI…");
                 models = await Cloud.Models(key);
                 cloudLoaded = true;
@@ -710,7 +790,7 @@ namespace Govori
                     selector.SelectedItem = models.FirstOrDefault(m => previous != null && m.Id == previous.Id) ?? models[0];
                 if (models.Length == 0)
                     throw new Diagnostic("OPENAI-NO-MODELS", "Проект OpenAI не вернул ни одной поддерживаемой модели для распознавания файлов. Проверьте доступ к транскрипции в настройках проекта.");
-                cloudStatus = "OpenAI подключён  ·  моделей: " + models.Length + "  ·  аудио отправляется в API при запуске";
+                cloudStatus = new UiMessage("OpenAI подключён  ·  моделей: {0}  ·  аудио отправляется в API при запуске", models.Length);
             }
             catch (Exception error)
             {
@@ -738,7 +818,7 @@ namespace Govori
 
         private Button DialogButton(string label, Action action, Brush background = null)
         {
-            var button = new Button { Content = label, Style = (Style)Window.Resources["Button"], Margin = new Thickness(0, 0, 6, 0) };
+            var button = new Button { Content = UiLanguage.Text(label), Style = (Style)Window.Resources["Button"], Margin = new Thickness(0, 0, 6, 0) };
             if (background != null) button.Background = background;
             button.Click += (s, e) => action();
             return button;
@@ -747,13 +827,13 @@ namespace Govori
         private bool EditKey()
         {
             var stack = new StackPanel { Margin = new Thickness(17) };
-            Window dialog = Dialog("OpenAI · подключение", 605, 244, stack);
+            Window dialog = Dialog(UiLanguage.Text("OpenAI · подключение"), 605, 244, stack);
             dialog.ResizeMode = ResizeMode.NoResize;
             bool saved = File.Exists(keyPath);
-            stack.Children.Add(new TextBlock { Text = "Ключ OpenAI", FontWeight = FontWeights.Bold, FontSize = 22 });
-            stack.Children.Add(new TextBlock { Text = saved ? "Ключ сохранён в защищённом хранилище Windows." : "Вставьте ключ проекта OpenAI.", Margin = new Thickness(0, 4, 0, 7) });
+            stack.Children.Add(new TextBlock { Text = UiLanguage.Text("Ключ OpenAI"), FontWeight = FontWeights.Bold, FontSize = 22 });
+            stack.Children.Add(new TextBlock { Text = UiLanguage.Text(saved ? "Ключ сохранён в защищённом хранилище Windows." : "Вставьте ключ проекта OpenAI."), Margin = new Thickness(0, 4, 0, 7) });
             var entry = new PasswordBox { Height = 33, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(7, 0, 7, 0) };
-            AutomationProperties.SetName(entry, "Секретный ключ OpenAI");
+            AutomationProperties.SetName(entry, UiLanguage.Text("Секретный ключ OpenAI"));
             stack.Children.Add(entry);
             var status = new TextBlock { Height = 24, Foreground = MakeBrush("#802B53"), Margin = new Thickness(0, 4, 0, 0) };
             stack.Children.Add(status);
@@ -762,7 +842,7 @@ namespace Govori
             var save = DialogButton("Сохранить и подключить", () =>
             {
                 string key = entry.Password.Trim();
-                if (!Cloud.ValidKey(key)) { status.Text = "Проверьте формат ключа OpenAI."; return; }
+                if (!Cloud.ValidKey(key)) { status.Text = UiLanguage.Text("Проверьте формат ключа OpenAI."); return; }
                 try { Cloud.SaveKey(keyPath, key); cloudLoaded = false; dialog.DialogResult = true; }
                 catch (System.Security.Cryptography.CryptographicException error)
                 {
@@ -804,7 +884,7 @@ namespace Govori
                 {
                     var record = json.Deserialize<Job>(File.ReadAllText(file, Utf8));
                     if (record == null || record.Id != id || String.IsNullOrEmpty(record.Name))
-                        throw new InvalidDataException("Неверная запись истории · " + Path.GetFileName(file));
+                        throw new InvalidDataException("Invalid history entry · " + Path.GetFileName(file));
                     SetResultLabel(record);
                     history.Add(record);
                 }
@@ -818,7 +898,7 @@ namespace Govori
             }
             if (skipped > 0)
                 SetFailure(new Diagnostic("HISTORY-PARTIAL", "Часть истории не открылась. Остальные задания доступны. Проверьте доступ к папке %LOCALAPPDATA%\\Govori\\history.",
-                    "Записей пропущено · " + skipped + "\n" + detail).Message);
+                    "Skipped: " + skipped + "\n" + detail).Message);
         }
 
         private void SaveResult(Job job, string result)
@@ -843,8 +923,8 @@ namespace Govori
         private static string CostLabel(decimal value)
         { return value > 0 && value < 0.0001m ? "< $0.0001" : "$" + value.ToString("0.0000", CultureInfo.InvariantCulture); }
 
-        private static string ModelSize(long bytes)
-        { return (bytes / (1024.0 * 1024.0)).ToString("0.0", CultureInfo.CurrentCulture) + " МБ"; }
+        private static UiMessage ModelSize(long bytes)
+        { return new UiMessage("{0:0.0} МБ", bytes / (1024.0 * 1024.0)); }
 
         private void Clean(bool interactive = true)
         {
@@ -868,7 +948,11 @@ namespace Govori
                     }
                 }
                 if (File.Exists(keyPath + ".pending")) { File.Delete(keyPath + ".pending"); count++; }
-                if (interactive) SetStatus(count == 0 ? "Временных файлов приложения нет" : "Удалено временных файлов: " + count);
+                if (interactive)
+                {
+                    if (count == 0) SetStatus("Временных файлов приложения нет");
+                    else SetStatus("Удалено временных файлов: {0}", count);
+                }
             }
             catch (Exception error)
             {
@@ -891,7 +975,7 @@ namespace Govori
                 var actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 9) };
                 DockPanel.SetDock(actions, Dock.Top);
                 panel.Children.Add(actions);
-                string content = File.ReadAllText(TextPath(job), Utf8);
+                string content = ReadTranscript(job);
                 actions.Children.Add(DialogButton("Копировать", () =>
                 { try { Clipboard.SetText(content); } catch (System.Runtime.InteropServices.ExternalException) { Warn("Буфер обмена занят. Повторите копирование."); } }, Lime));
                 actions.Children.Add(DialogButton("Сохранить TXT", () => SaveText(dialog)));
@@ -904,11 +988,19 @@ namespace Govori
             { ShowFileFailure("HISTORY-TEXT-READ", "Не удалось открыть текст задания.", error, "Проверьте, сохранился ли TXT в истории. При необходимости распознайте исходник снова."); }
         }
 
+        private string ReadTranscript(Job job)
+        {
+            string content = File.ReadAllText(TextPath(job), Utf8);
+            return content.TrimEnd('\r', '\n') == "Речь не распознана."
+                ? UiLanguage.Text("Речь не распознана.") + Environment.NewLine : content;
+        }
+
         private void SaveText(Window owner = null)
         {
             Job job = Selected;
             if (!HasText(job)) return;
-            var dialog = new SaveFileDialog { FileName = Path.GetFileNameWithoutExtension(job.Name) + "_текст.txt", Filter = "Текст UTF-8|*.txt", AddExtension = true };
+            var dialog = new SaveFileDialog { FileName = Path.GetFileNameWithoutExtension(job.Name) + UiLanguage.Text("_текст.txt"),
+                Filter = UiLanguage.Text("Текст UTF-8") + "|*.txt", AddExtension = true };
             try
             {
                 if (dialog.ShowDialog(owner ?? Window) != true) return;
@@ -918,8 +1010,8 @@ namespace Govori
                     ShowDiagnostic(new Diagnostic("TXT-EXPORT-LOCATION", "Выберите папку для экспорта вне внутренней истории ГОВОРИ!.").Message, owner);
                     return;
                 }
-                File.Copy(TextPath(job), target, true);
-                SetStatus("Текст сохранён: " + target);
+                File.WriteAllText(target, ReadTranscript(job), Utf8);
+                SetStatus("Текст сохранён: {0}", target);
             }
             catch (Exception error)
             { ShowFileFailure("TXT-EXPORT", "Не удалось сохранить TXT.", error, "Выберите другую папку или имя файла.", owner); }
@@ -929,7 +1021,7 @@ namespace Govori
         {
             Job job = Selected;
             if (!HasText(job)) return;
-            if (MessageBox.Show(Window, "Удалить текст задания «" + job.Name + "» из приложения?", "Удаление текста",
+            if (MessageBox.Show(Window, UiLanguage.Format("Удалить текст задания «{0}» из приложения?", job.Name), UiLanguage.Text("Удаление текста"),
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             try { File.Delete(TextPath(job)); SetResultLabel(job); Refresh(); SetStatus("Текст удалён из приложения"); }
             catch (Exception error)
