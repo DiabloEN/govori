@@ -30,6 +30,7 @@ final class MockOpenAI: URLProtocol, @unchecked Sendable {
             try require((try FileManager.default.attributesOfItem(atPath:credential.directory.path)[.posixPermissions] as? Int)==0o700,"Credential directory permissions are 0700")
             try credential.save("replacement-placeholder");try require(credential.read()=="replacement-placeholder","Credential is atomically replaced")
             try credential.save("");try require(credential.read()=="","Removing a credential clears its value")
+            try UpdateTests.run(in:temp)
             let source=temp.appendingPathComponent("test.wav")
             var pcm=Data()
             for n in 0..<48_000 { var sample=Int16(sin(Double(n)*2 * .pi * 440/16_000)*4000).littleEndian; withUnsafeBytes(of:&sample){pcm.append(contentsOf:$0)} }
@@ -87,7 +88,7 @@ final class MockOpenAI: URLProtocol, @unchecked Sendable {
             try require(!LibraryImport.moveToTop(source,in:&imported) && imported[0].id==libraryEntry.id && imported[0].versions.count==2 && imported.count==2,"Repeated import moves the original row up and keeps all transcripts")
             let library=try JSONDecoder().decode(Entry.self,from:JSONEncoder().encode(libraryEntry))
             try require(library.versions.map(\.text)==["Cloud text","Local text"],"Multiple transcript versions survive persistence")
-            let asset=GitHubRelease.Asset(name:"Govori-macOS-arm64.pkg",browser_download_url:"https://github.com/DiabloEN/speak/releases/download/v1.7.0/Govori-macOS-arm64.pkg",digest:nil,size:100)
+            let asset=GitHubRelease.Asset(name:"Govori-macOS-arm64.zip",browser_download_url:"https://github.com/DiabloEN/speak/releases/download/v1.7.0/Govori-macOS-arm64.zip",digest:nil,size:100)
             var release=GitHubRelease(tag_name:"v1.7.0",html_url:"https://github.com/DiabloEN/speak/releases/tag/v1.7.0",draft:false,prerelease:false,assets:[asset])
             try require(Updater.newer(release,than:"1.6.10"),"Updater detects newer macOS release")
             try require(!Updater.newer(release,than:"1.10.0"),"Updater compares numeric versions correctly")

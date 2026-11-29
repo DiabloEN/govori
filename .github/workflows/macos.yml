@@ -28,7 +28,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Govori-macOS-arm64
-          path: macos/dist/Govori-macOS-arm64.pkg
+          path: |
+            macos/dist/Govori-macOS-arm64.pkg
+            macos/dist/Govori-macOS-arm64.zip
           if-no-files-found: error
   release:
     needs: build
@@ -54,6 +56,6 @@ jobs:
             echo "Version already published; increase macos/VERSION for a new update."
             exit 0
           fi
-          gh release create "$tag" release/Govori-macOS-arm64.pkg \
+          gh release create "$tag" release/Govori-macOS-arm64.pkg release/Govori-macOS-arm64.zip \
             --target "$GITHUB_SHA" --title "ГОВОРИ! / SPEAK! — macOS $version" \
             --notes-file macos/RELEASE_NOTES.md --latest=false

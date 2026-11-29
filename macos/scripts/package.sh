@@ -26,3 +26,6 @@ XML
 productbuild --distribution .build/package/Distribution.xml --package-path .build/package dist/Govori-macOS-arm64.pkg
 pkgutil --check-signature dist/Govori-macOS-arm64.pkg || true
 printf 'Built %s\n' "$ROOT/dist/Govori-macOS-arm64.pkg"
+
+# Application archives are used only for in-place updates; PKG is for first installation.
+/usr/bin/ditto -c -k --norsrc --keepParent dist/Govori.app dist/Govori-macOS-arm64.zip

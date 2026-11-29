@@ -20,6 +20,11 @@ import WebKit
         let fixture: [String:Any] = ["ui":"ru","engine":"cloud","model":"gpt-transcribe","language":"auto","models":["gpt-transcribe","whisper-1"],"localModel":"base","localModels":[["code":"base","label":"base · 142 MiB"]],"selected":"sample","busy":false,"recording":false,"paused":false,"playerID":"sample","playing":false,"position":8,"duration":28,"status":"Готово","recordSeconds":0,"entries":[["id":"sample","path":"/tmp/test.wav","name":"REC 01","owned":true,"date":"29.11.26 · 16:25","live":false,"text":"Тестовая расшифровка.","engine":"Whisper base · Metal","transcripts":[["id":"local","text":"Тестовая расшифровка.\n\nВторая строка для сравнения.","engine":"Whisper base · Metal"],["id":"cloud","text":"Тестовая расшифровка OpenAI.","engine":"OpenAI · gpt-transcribe"]]]]]
         let json=String(data:try JSONSerialization.data(withJSONObject:fixture),encoding:.utf8)!
         try await web.evaluateJavaScript("window.receiveState(\(json))")
+        try await web.evaluateJavaScript("window.receiveState({...state,updateBusy:true,updatePhase:'download',updatePercent:42,updateVersion:'macos-v1.6.10.4'})")
+        try SelfTests.require(try await web.evaluateJavaScript("document.getElementById('update').textContent==='Скачиваем 42%' && document.getElementById('record').disabled && document.getElementById('dropzone').disabled") as? Bool ?? false,"Update button shows download percentage and prevents new audio work")
+        try await web.evaluateJavaScript("window.receiveState({...state,updatePhase:'install'})")
+        try SelfTests.require(try await web.evaluateJavaScript("document.getElementById('update').textContent==='Устанавливаем…'") as? Bool ?? false,"Installing state stays in the update button")
+        try await web.evaluateJavaScript("window.receiveState(\(json))")
         web.routeFileDrops();try await Task.sleep(nanoseconds:100_000_000)
         let drop=try await web.evaluateJavaScript("(()=>{const r=document.getElementById('dropzone').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()") as! [Double]
         let point=NSPoint(x:drop[0],y:web.isFlipped ? drop[1] : web.bounds.height-drop[1])

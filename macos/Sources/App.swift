@@ -116,6 +116,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     var models=UserDefaults.standard.stringArray(forKey:"models") ?? ["gpt-transcribe","gpt-4o-mini-transcribe","gpt-4o-transcribe","whisper-1"]
     var availableUpdate:GitHubRelease?
     var updateBusy=false
+    var updatePhase=""
+    var updatePercent=0
+    var updateRestarting=false
+    var updateTask:Task<Void,Never>?
     var status = ""
     var busy = false
     var task: Task<Void, Never>?
@@ -157,6 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         window.contentView = DropHost(web:web); window.delegate = self; window.center(); window.makeKeyAndOrderFront(nil)
         let resource = Bundle.main.resourceURL!
         web.loadFileURL(resource.appendingPathComponent("index.html"), allowingReadAccessTo: resource)
+        if CommandLine.arguments.contains("--update-failed"){status=tr("Обновление не запустилось. Предыдущая версия восстановлена.","The update did not start. Your previous version was restored.")}
         makeMenu()
         Task { await checkUpdates() }; Task { await refreshModels() }
         Timer.scheduledTimer(withTimeInterval:1800,repeats:true) { [weak self] _ in Task { @MainActor in await self?.checkUpdates() } }
@@ -198,7 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         var state: [String: Any] = [:]
         state["models"]=models;state["localModel"]=localModelName
         state["localModels"]=LocalWhisper.models.map{["code":$0.name,"label":$0.label]}
-        state["updateVersion"]=availableUpdate?.tag_name ?? "";state["updateBusy"]=updateBusy
+        state["updateVersion"]=availableUpdate?.tag_name ?? "";state["updateBusy"]=updateBusy;state["updatePhase"]=updatePhase;state["updatePercent"]=updatePercent
         state["ui"]=ui; state["engine"]=engine; state["model"]=model; state["language"]=language
         state["status"]=status; state["entries"]=rows; state["selected"]=selected
         state["busy"]=busy; state["recording"]=recorder != nil; state["paused"]=paused
@@ -220,8 +225,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, message.webView === web, let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
         let value = body["value"] as? String ?? "", id = body["id"] as? String ?? ""
+        if updateBusy && !["ready","modal"].contains(action){return}
         switch action {
-        case "ready": pageReady = true; web.routeFileDrops()
+        case "ready":
+            pageReady = true; web.routeFileDrops()
+            if let index=CommandLine.arguments.firstIndex(of:"--update-plan"),CommandLine.arguments.count>index+1 {
+                do {try UpdateTransaction.acknowledge(planURL:URL(fileURLWithPath:CommandLine.arguments[index+1]),currentBundle:Bundle.main.bundleURL)}
+                catch {status=tr("Не удалось подтвердить запуск обновления.","Could not confirm update startup.")}
+            }
         case "modal": web.routeFileDrops(); return
         case "choose": chooseFiles()
         case "ui": if ["ru","en"].contains(value) { ui=value; UserDefaults.standard.set(ui,forKey:"ui"); window.title=tr("ГОВОРИ!","SPEAK!"); makeMenu() }
@@ -260,13 +271,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         decisionHandler(url?.isFileURL == true && url!.standardizedFileURL.path.hasPrefix(Bundle.main.resourceURL!.path + "/") ? .allow : .cancel)
     }
     @objc func chooseFiles() {
-        guard !busy && recorder == nil else { return }
+        guard !busy && !updateBusy && recorder == nil else { return }
         let panel=NSOpenPanel(); panel.allowsMultipleSelection=true; panel.canChooseDirectories=false
         panel.allowedContentTypes=[.audio,.movie,.data]; panel.message=tr("Выберите аудио или видео", "Choose audio or video")
         panel.beginSheetModal(for: window) { [weak self] result in if result == .OK { self?.addFiles(panel.urls) } }
     }
     func addFiles(_ urls: [URL]) {
-        guard !busy && recorder == nil else { return }
+        guard !busy && !updateBusy && recorder == nil else { return }
         var count=0,existing=0,rejected:[String]=[]
         for original in urls.reversed() {
             let url=original.standardizedFileURL
@@ -311,11 +322,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     }
     func installUpdate() {
         guard !busy,!updateBusy,recorder==nil,let release=availableUpdate else{return}
-        updateBusy=true;emit()
-        Task {defer{updateBusy=false;emit()}
-            do {let file=try await Updater.download(release){progress in Task{@MainActor in self.status=self.tr("Загрузка обновления: \(Int(progress*100))%","Downloading update: \(Int(progress*100))%");self.emit()}}
-                status=tr("Обновление проверено. Завершите установку в открывшемся установщике macOS.","Update verified. Complete installation in the macOS installer.");NSWorkspace.shared.open(file)
-            }catch{show(error)}
+        updateBusy=true;updatePhase="download";updatePercent=0;emit()
+        updateTask=Task {
+            var prepared:UpdatePlan?
+            defer {if !updateRestarting {updateBusy=false;updatePhase="";updateTask=nil;emit()}}
+            do {
+                let file=try await Updater.download(release){progress in Task{@MainActor in
+                    guard self.updatePhase=="download" else{return}
+                    self.updatePercent=Int(progress*100);self.emit()
+                }}
+                defer{try? FileManager.default.removeItem(at:file)}
+                try Task.checkCancellation()
+                updatePhase="install";status=tr("Подготавливаю обновление…","Preparing update…");closePlayer();emit()
+                let plan=try await Updater.prepare(file,release:release,target:Bundle.main.bundleURL,language:ui);prepared=plan
+                try Task.checkCancellation()
+                try await Updater.handoff(plan)
+                updateRestarting=true;status=tr("Устанавливаем…","Installing…");emit()
+                try? await Task.sleep(nanoseconds:250_000_000)
+                NSApp.terminate(nil)
+            }catch{
+                if let prepared {try? FileManager.default.removeItem(at:prepared.root)}
+                show(error)
+            }
         }
     }
     func transcribe() {
@@ -483,10 +511,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if selfTest { return .terminateNow }
+        if updateBusy && !updateRestarting {updateTask?.cancel();return .terminateCancel}
         if recorder != nil { stopRecording() }
         if busy { task?.cancel() }
         closePlayer(); return .terminateNow
     }
+    func windowShouldClose(_ sender:NSWindow)->Bool { !updateBusy }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !selfTest }
     func application(_ sender: NSApplication, openFiles filenames:[String]) { addFiles(filenames.map{URL(fileURLWithPath:$0)}); sender.reply(toOpenOrPrint:.success) }
 }

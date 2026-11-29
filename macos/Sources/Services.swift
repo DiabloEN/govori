@@ -235,13 +235,14 @@ final class ModelDownload: NSObject, URLSessionDownloadDelegate, @unchecked Send
     private var continuation: CheckedContinuation<URL, Error>?
     private var session: URLSession?
     private let destination: URL
+    private let timeout:TimeInterval
     private let progress: @Sendable (Double) -> Void
-    init(destination: URL, progress: @escaping @Sendable (Double) -> Void) { self.destination = destination; self.progress = progress }
+    init(destination: URL, timeout:TimeInterval=7200, progress: @escaping @Sendable (Double) -> Void) { self.destination = destination; self.timeout=timeout; self.progress = progress }
     func run(_ url: URL) async throws -> URL {
         try await withTaskCancellationHandler(operation: {
             try await withCheckedThrowingContinuation { continuation in
                 self.continuation = continuation
-                let config = URLSessionConfiguration.ephemeral; config.timeoutIntervalForResource = 7200
+                let config = URLSessionConfiguration.ephemeral; config.timeoutIntervalForResource = timeout
                 let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
                 self.session = session
                 session.downloadTask(with: url).resume()
@@ -255,7 +256,7 @@ final class ModelDownload: NSObject, URLSessionDownloadDelegate, @unchecked Send
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         do {
             guard let response = downloadTask.response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
-                throw failure("Не удалось скачать модель.", "Model download failed.")
+                throw failure("Не удалось скачать файл.", "File download failed.")
             }
             try FileManager.default.moveItem(at: location, to: destination)
             continuation?.resume(returning: destination); continuation = nil

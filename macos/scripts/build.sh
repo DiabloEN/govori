@@ -33,6 +33,7 @@ cp .build/ffmpeg/COPYING.LGPLv2.1 "$APP/Contents/Resources/ThirdParty/FFmpeg-LIC
 cp scripts/build-ffmpeg.sh "$APP/Contents/Resources/ThirdParty/"
 git -C .build/ffmpeg archive HEAD | gzip > "$APP/Contents/Resources/ThirdParty/ffmpeg-7.1.1-source.tar.gz"
 python3 scripts/swift-toolchain-overlay.py
+xcrun swiftc -explicit-module-build -j 4 -vfsoverlay "$ROOT/.build/toolchain-overlay.json" -Xcc -ivfsoverlay -Xcc "$ROOT/.build/toolchain-overlay.json" -O -swift-version 5 -target arm64-apple-macos14.0 -module-cache-path "$ROOT/.build/fixed-module-cache" -parse-as-library Sources/UpdateTransaction.swift UpdaterHelper/main.swift -o "$APP/Contents/Helpers/GovoriUpdater" -framework AppKit -framework WebKit -framework AVFoundation -framework Security -framework CryptoKit
 xcrun swiftc -explicit-module-build -j 4 -vfsoverlay "$ROOT/.build/toolchain-overlay.json" -Xcc -ivfsoverlay -Xcc "$ROOT/.build/toolchain-overlay.json" -O -swift-version 5 -target arm64-apple-macos14.0 -module-cache-path "$ROOT/.build/fixed-module-cache" Sources/*.swift -o "$APP/Contents/MacOS/Govori" -framework AppKit -framework WebKit -framework AVFoundation -framework Security -framework CryptoKit
 mkdir -p .build/Govori.iconset
 sips -s format png ../Govori.ico --out .build/icon.png >/dev/null
@@ -44,6 +45,7 @@ iconutil -c icns .build/Govori.iconset -o "$APP/Contents/Resources/Govori.icns"
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 codesign --force --sign "$SIGN_IDENTITY" "$APP/Contents/Helpers/whisper-cli"
 codesign --force --sign "$SIGN_IDENTITY" "$APP/Contents/Helpers/ffmpeg"
+codesign --force --sign "$SIGN_IDENTITY" "$APP/Contents/Helpers/GovoriUpdater"
 codesign --force --sign "$SIGN_IDENTITY" "$APP"
 codesign --verify --deep --strict "$APP"
 echo "Built $APP"
