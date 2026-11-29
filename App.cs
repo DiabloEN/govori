@@ -25,7 +25,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("ГОВОРИ!")]
 [assembly: AssemblyDescription("Расшифровка аудио и видео")]
-[assembly: AssemblyFileVersion("1.6.6.0")]
+[assembly: AssemblyFileVersion("1.6.7.0")]
 
 namespace Govori
 {

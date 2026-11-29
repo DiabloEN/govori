@@ -39,6 +39,7 @@ namespace Govori
         private static readonly Pen Detail = Stroke(Ink, 3.2);
         private static readonly Pen Outline = Stroke(Ink, 5);
         private static readonly Pen Arm = Stroke(Ink, 9.5);
+        private static readonly Pen DeskSleeve = Stroke(ColorBrush("#282129"), 6.1);
         private static readonly Pen Leg = Stroke(Ink, 11);
         private static readonly Pen TapeEdge = Stroke(Ink, 11);
         private static readonly Pen TapeFill = Stroke(Lime, 5);
@@ -57,15 +58,13 @@ namespace Govori
         private static readonly Geometry HipGlove = Path("M-11,-7 Q-13,-13 -7,-15 Q1,-17 4,-10 L9,-11 Q14,-10 14,-5 Q19,-2 17,3 Q17,9 11,12 Q3,16 -6,13 Q-14,10 -14,1 Q-14,-4 -11,-7 Z");
         private static readonly Geometry HipCreases = Path("M-8,-6 Q-6,-7.5 -2,-7.5 M-9,0 Q-7,-1.1 -4,-1 M-7,6 Q-5,4.8 -2.5,4.8");
         // Seen from the back, the planted fingers curl down onto the page.
-        private static readonly Geometry RestCuff = Path("M-16,-4 C-18,-7 -15,-12 -12,-13 Q-10,-14 -9,-12 L-7,-9 L-12,-2 Q-15,-1 -16,-4 Z");
-        private static readonly Geometry RestingGlove = Path("M-13,-5 C-11,-11 -4,-12 2,-10 C8,-9 13,-5 15,-1 C17,3 15,5 12,5 Q10,5 9,4 C9,8 5,9 2,6 C1,10 -3,10 -5,7 Q-7,5 -8,2 C-12,1 -14,-1 -13,-5 Z");
-        private static readonly Geometry RestingFingers = Path("M9,4 Q8,0 4,-2 M2,6 Q1,2 -3,0");
+        private static readonly Geometry RestingGlove = Path("M-15,-5 L-18,-8 Q-20,-10 -17,-13 Q-15,-14 -12,-12 L-9,-10 C-5,-12 -1,-11 2,-10 C8,-9 13,-5 15,-1 C17,3 15,5 12,5 Q10,5 9,4 C9,8 5,9 2,6 C1,10 -3,10 -5,7 Q-7,5 -8,2 C-12,1 -14,-1 -15,-5 Z");
+        private static readonly Geometry RestingFingers = Path("M9,4 Q8,0 4,-2 M2,6 Q1,2 -3,0 M-9,-10 Q-13,-8 -15,-5");
 
         // A single uninterrupted dorsal contour covers the shaft. Its lower
         // scallops are the bent finger pads in contact with the pencil.
-        private static readonly Geometry WritingCuff = Path("M11,-8 C13,-11 16,-10 18,-6 Q20,-2 16,1 L12,1 Z");
-        private static readonly Geometry WritingGlove = Path("M14,-6 C10,-12 3,-12 -3,-9 C-8,-7 -12,-2 -12,2 C-12,5 -9,7 -6,5 C-6,9 -2,10 1,8 C3,11 7,10 10,7 C15,5 17,-1 14,-6 Z");
-        private static readonly Geometry WritingFingers = Path("M-6,5 C-6,2 -3,-2 0,-3 M1,8 Q0,5 3,2");
+        private static readonly Geometry WritingGlove = Path("M14,-6 C10,-12 3,-12 -3,-9 C-8,-7 -12,-2 -12,2 C-12,5 -9,7 -6,5 C-6,9 -2,10 1,8 C3,11 7,10 10,7 Q13,5 15,1 L18,0 Q21,-2 19,-6 Q18,-9 14,-6 Z");
+        private static readonly Geometry WritingFingers = Path("M-6,5 C-6,2 -3,-2 0,-3 M1,8 Q0,5 3,2 M14,-6 Q17,-3 15,1");
         private static readonly Geometry Shoe = Path("M-16,4 Q-18,-5 -13,-10 Q-6,-14 6,-9 C13,-16 27,-15 34,-7 C42,2 39,11 32,15 Q23,20 6,17 Q-3,16 -12,13 Q-18,11 -16,4 Z");
         private static readonly Geometry ShoeBottom = Path("M-16,6 Q-6,11 6,12 Q25,17 37,8 Q35,15 27,17 Q16,20 6,17 Q-5,16 -12,13 Q-17,11 -16,6 Z");
         private static readonly Geometry ShoeCollar = Path("M-13,-10 Q-16,-15 -10,-18 Q-3,-22 5,-17 Q12,-14 9,-10 Q5,-5 -4,-6 Q-10,-6 -13,-10 Z");
@@ -318,34 +317,40 @@ namespace Govori
             double lift = 15 * arc * arc;
             Point page = Mix(WritingPoint(line, progress), WritingPoint((line + 1) % LinesPerPage, 0), travel);
             Point tip = page - new Vector(0, lift);
-            Point writer = tip + new Vector(8, -18);
-            Point helper = P(135, 177);
+            double sweep = (page.X - (WritingStartX - WritingWidth)) / WritingWidth;
+            double pencilAngle = (.5 - sweep) * 42;
+            var pencil = Matrix.Identity;
+            pencil.Rotate(pencilAngle);
+            pencil.Translate(tip.X, tip.Y);
+            Point writer = pencil.Transform(P(8, -18));
+            Point helper = P(138, 178);
             var grip = Matrix.Identity;
-            grip.Rotate(-4 + .35 * lift);
+            grip.Rotate(pencilAngle * .55 - 4 + .35 * lift);
             grip.Translate(writer.X, writer.Y);
             var gripTransform = new MatrixTransform(grip);
-            double sweep = (page.X - (WritingStartX - WritingWidth)) / WritingWidth;
             double nod = 1.1 * Math.Sin(2 * Math.PI * LinesPerPage * tick / RecordingFrames);
             var body = Matrix.Identity;
             body.Scale(.91, .90);
             body.Rotate(-6 + 1.8 * sweep);
-            body.Translate(180 + 3 * sweep, 113 + nod);
+            body.Translate(180 + 3 * sweep, 108 + nod);
 
             draw.DrawEllipse(Floor, null, P(194, 233), 134, 9);
             draw.DrawGeometry(ChairPaint, Detail, ChairBack);
             draw.DrawLine(Arm, P(116, 179), P(111, 225));
             draw.DrawLine(Arm, P(146, 181), P(160, 224));
             draw.DrawLine(Arm, P(114, 185), P(182, 185));
-            DrawLegAndShoe(draw, body.Transform(P(-43, 43)), P(111, 185), P(151, 221), true, -10);
-            DrawLegAndShoe(draw, body.Transform(P(39, 42)), P(186, 187), P(211, 223), false, 6);
+            DrawLegAndShoe(draw, body.Transform(P(-43, 43)) + new Vector(0, 5), P(111, 185), P(151, 221), true, -10);
+            DrawLegAndShoe(draw, body.Transform(P(39, 42)) + new Vector(0, 5), P(186, 187), P(211, 223), false, 6);
 
             draw.DrawGeometry(Sole, Detail, DeskLegs);
             draw.DrawGeometry(DeskWood, Detail, DeskTop);
             draw.DrawGeometry(Sole, Detail, DeskFront);
             draw.DrawGeometry(null, Fine, DeskGrain);
 
-            draw.DrawGeometry(null, Arm, Curve(body.Transform(P(-78, -6)), P(85, 125), P(97, 158), helper + new Vector(-13, -6)));
-            Point shoulder = body.Transform(P(88, 3));
+            Point restingWrist = helper + new Vector(-15.5, -9);
+            draw.DrawGeometry(null, DeskSleeve, Curve(body.Transform(P(-82, 3)), P(89, 124), P(99, 151), restingWrist));
+            Point shoulder = body.Transform(P(87, 36));
+            Point wrist = grip.Transform(P(17, -4));
             draw.PushTransform(new MatrixTransform(body));
             DrawBody(draw);
             body.Invert();
@@ -353,26 +358,13 @@ namespace Govori
             draw.Pop();
 
             DrawNotebook(draw, line, progress, lastLine ? travel : 0);
-            Point wrist = grip.Transform(P(15, -4));
-            Point elbow = P(286, 149 - .25 * lift);
-            var sleeve = new StreamGeometry();
-            using (StreamGeometryContext linework = sleeve.Open())
-            {
-                linework.BeginFigure(shoulder, false, false);
-                linework.BezierTo(shoulder + new Vector(20, 3), elbow + new Vector(4, -18), elbow, true, true);
-                linework.BezierTo(elbow + new Vector(-4, 18), wrist + new Vector(22, 7), wrist, true, true);
-            }
-            draw.DrawGeometry(null, Arm, sleeve);
+            DrawWritingSleeve(draw, shoulder, wrist);
             draw.PushTransform(new TranslateTransform(helper.X, helper.Y));
-            draw.DrawGeometry(Cream, Fine, RestCuff);
             draw.DrawGeometry(Cream, Fine, RestingGlove);
             draw.DrawGeometry(null, Fine, RestingFingers);
             draw.Pop();
 
-            draw.PushTransform(gripTransform);
-            draw.DrawGeometry(Cream, Fine, WritingCuff);
-            draw.Pop();
-            draw.PushTransform(new TranslateTransform(tip.X, tip.Y));
+            draw.PushTransform(new MatrixTransform(pencil));
             draw.DrawGeometry(Lime, Fine, Pencil);
             draw.DrawGeometry(Ink, null, PencilPoint);
             draw.DrawGeometry(Pink, Fine, PencilEraser);
@@ -382,6 +374,30 @@ namespace Govori
             draw.DrawGeometry(null, Fine, WritingFingers);
 
             draw.Pop();
+        }
+
+        private static void DrawWritingSleeve(DrawingContext draw, Point shoulder, Point wrist)
+        {
+            const double upperArm = 25, forearm = 29;
+            // Keep both lengths fixed as the wrist follows the pencil.
+            Vector reach = wrist - shoulder;
+            double distance = reach.Length;
+            Vector direction = reach / distance;
+            double along = (upperArm * upperArm - forearm * forearm + reach.LengthSquared) / (2 * distance);
+            double across = Math.Sqrt(upperArm * upperArm - along * along);
+            var bend = new Vector(direction.Y, -direction.X);
+            Point elbow = shoulder + direction * along + bend * across;
+
+            const double radius = 9;
+            var sleeve = new StreamGeometry();
+            using (StreamGeometryContext path = sleeve.Open())
+            {
+                path.BeginFigure(shoulder, false, false);
+                path.LineTo(elbow + (shoulder - elbow) * (radius / upperArm), true, false);
+                path.QuadraticBezierTo(elbow, elbow + (wrist - elbow) * (radius / forearm), true, true);
+                path.LineTo(wrist, true, true);
+            }
+            draw.DrawGeometry(null, DeskSleeve, sleeve);
         }
 
         private static Point WritingPoint(int row, double progress)
