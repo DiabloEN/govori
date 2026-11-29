@@ -7,10 +7,10 @@
 
 [Setup]
 AppId={{505DF8D8-FC8C-4F50-B8C5-EC0B97A9E307}
-AppName=ГОВОРИ!
+AppName={cm:GovoriName}
 AppVersion={#GovoriVersion}
 VersionInfoCompany=Govori contributors
-VersionInfoDescription=GOVORI! Setup
+VersionInfoDescription=TALK! Setup
 VersionInfoVersion={#GovoriVersion}.0
 AppPublisher=Govori contributors
 AppPublisherURL=https://github.com/DiabloEN/govori
@@ -39,7 +39,9 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [CustomMessages]
-en.LaunchGovori=Launch GOVORI!
+en.GovoriName=TALK!
+ru.GovoriName=ГОВОРИ!
+en.LaunchGovori=Launch TALK!
 ru.LaunchGovori=Открыть «ГОВОРИ!»
 
 [Files]

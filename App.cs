@@ -24,7 +24,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("ГОВОРИ!")]
 [assembly: AssemblyDescription("Расшифровка аудио и видео")]
-[assembly: AssemblyFileVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.5.0.0")]
 
 namespace Govori
 {
@@ -37,6 +37,9 @@ namespace Govori
         public string Path { get; set; }
         public string Model { get; set; }
         public decimal? Cost { get; set; }
+        public bool FromMicrophone { get; set; }
+        [ScriptIgnore] public bool IsLiveCapture { get; set; }
+        [ScriptIgnore] public string Marker { get { return FromMicrophone ? "●" : "≋"; } }
         public string Label { get { return label == null ? null : label.ToString(); } set { SetLabel(value); } }
         public string Error { get { return Diagnostic.Display(error); } set { error = value; Changed("Error"); } }
         internal string RawError { get { return error; } }
@@ -59,7 +62,7 @@ namespace Govori
                 if (!owned)
                 {
                     UiLanguage.Load(Path.Combine(Desktop.DefaultDataDirectory, "ui-language.txt"));
-                    MessageBox.Show(UiLanguage.Text("ГОВОРИ! уже запущено. Перетащите файлы в открытое окно."), "ГОВОРИ!");
+                    MessageBox.Show(UiLanguage.Text("ГОВОРИ! уже запущено. Перетащите файлы в открытое окно."), UiLanguage.AppName);
                     return;
                 }
                 try
@@ -71,7 +74,7 @@ namespace Govori
                 catch (Exception error)
                 {
                     var failure = error as Diagnostic ?? new Diagnostic("APP-STARTUP", "ГОВОРИ! не смогло открыть окно или продолжить работу. Перезапустите приложение. Если сбой повторится, скопируйте сообщение сочетанием Ctrl+C.", Diagnostic.Details(error));
-                    MessageBox.Show(Diagnostic.Display(failure.Message), "ГОВОРИ!", MessageBoxButton.OK, MessageBoxImage.Error);
+                    MessageBox.Show(Diagnostic.Display(failure.Message), UiLanguage.AppName, MessageBoxButton.OK, MessageBoxImage.Error);
                 }
                 finally { mutex.ReleaseMutex(); }
             }
@@ -85,19 +88,24 @@ namespace Govori
         private static readonly Brush Ink = MakeBrush("#181715");
         private static readonly Brush Lime = MakeBrush("#DAF85A");
         private static readonly Brush Pink = MakeBrush("#FFC2DD");
+        private static readonly Brush RecordingPink = MakeBrush("#FFA3BC");
         private static readonly int[] WaveHeights = { 5, 10, 16, 27, 16, 10, 21, 15, 6 };
         private readonly ObservableCollection<Job> queue = new ObservableCollection<Job>();
         private readonly ObservableCollection<Job> history = new ObservableCollection<Job>();
+        private readonly ObservableCollection<Job> recordings = new ObservableCollection<Job>();
         private readonly JavaScriptSerializer json = new JavaScriptSerializer();
         private readonly string data;
         private readonly List<Rectangle> bars = new List<Rectangle>();
         private readonly Stopwatch motionTime = new Stopwatch();
         private readonly DispatcherTimer animation;
+        private readonly DispatcherTimer recordTimer;
+        private readonly Stopwatch recordClock = new Stopwatch();
         private readonly IdleMascot idleMascot;
         private readonly CassetteFilm film = new CassetteFilm();
         private CancellationTokenSource stop;
+        private MicrophoneRecording microphone;
+        private bool stoppingRecording, closeAfterRecording;
         private CloudModel[] models = new CloudModel[0];
-        private Job active;
         private bool closing;
         private bool cloudBusy;
         private bool cloudLoaded;
@@ -110,6 +118,8 @@ namespace Govori
         private GpuInfo gpu;
         private Task<GpuInfo> gpuTask;
         private string historyPath { get { return Path.Combine(data, "history"); } }
+        private string queuePath { get { return Path.Combine(data, "queue"); } }
+        private string recordingsPath { get { return Path.Combine(data, "recordings"); } }
         private string keyPath { get { return Path.Combine(data, "openai.dpapi"); } }
         private string languagePath { get { return Path.Combine(data, "ui-language.txt"); } }
         internal static string DefaultDataDirectory
@@ -137,6 +147,8 @@ namespace Govori
             }
             animation = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(42) };
             animation.Tick += (s, e) => Animate();
+            recordTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+            recordTimer.Tick += (s, e) => RefreshRecordButton();
 
             var languageMenu = Get<Button>("UiLanguageButton");
             languageMenu.Click += (s, e) =>
@@ -165,28 +177,36 @@ namespace Govori
             Window.Closing += OnClose;
             Get<RadioButton>("QueueTab").Checked += (s, e) => RefreshList();
             Get<RadioButton>("DoneTab").Checked += (s, e) => RefreshList();
+            Get<RadioButton>("RecordingsTab").Checked += (s, e) => RefreshList();
             Get<RadioButton>("GpuMode").Checked += (s, e) => RefreshMode();
             Get<RadioButton>("ApiMode").Checked += async (s, e) => { RefreshMode(); if (!cloudLoaded) await ReloadModels(false); };
             Get<Button>("GpuSetup").Click += async (s, e) => ShowGpu(await EnsureGpu());
             Window.Loaded += async (s, e) => { ResumeIdle(); await EnsureGpu(); };
             Get<ComboBox>("ApiModels").SelectionChanged += (s, e) => Refresh();
             Get<ListBox>("JobsList").SelectionChanged += (s, e) => Refresh();
-            Get<ListBox>("JobsList").MouseDoubleClick += (s, e) => { if (!IsQueue && HasText(Selected)) ViewText(); };
+            Get<ListBox>("JobsList").MouseDoubleClick += (s, e) => { if (IsDone && HasText(Selected)) ViewText(); };
             Get<Button>("SettingsButton").Click += async (s, e) => { if (EditKey()) await ReloadModels(true); };
             Get<Button>("RunButton").Click += async (s, e) => await RunQueue();
-            Get<Button>("RemoveButton").Click += (s, e) => { if (Selected != null && Selected != active) { queue.Remove(Selected); Refresh(); } };
+            Get<Button>("RecordButton").Click += async (s, e) => await RecordAudio();
+            Get<Button>("SaveRecordingButton").Click += (s, e) => SaveRecording();
+            Get<ListBox>("JobsList").AddHandler(Button.ClickEvent, new RoutedEventHandler(TrashClicked), true);
             Get<Button>("ErrorButton").Click += (s, e) => ShowDiagnostic(Selected.RawError);
             Get<Button>("StatusError").Click += (s, e) => ShowDiagnostic(statusDiagnostic);
-            Get<Button>("CleanButton").Click += (s, e) => Clean();
             Get<Button>("ViewButton").Click += (s, e) => ViewText();
             Get<Button>("SaveButton").Click += (s, e) => SaveText();
-            Get<Button>("DeleteTextButton").Click += (s, e) => DeleteText();
-            Get<Button>("ForgetButton").Click += (s, e) => Forget();
-            try { LoadHistory(); Clean(false); }
+            try { LoadHistory(); }
             catch (Exception error)
             {
                 SetFailure(Diagnostic.FileOperation("HISTORY-READ", "Не удалось прочитать историю.", error,
                     "Проверьте доступ к папке %LOCALAPPDATA%\\Govori\\history.").Message);
+            }
+            Clean();
+            LoadQueue();
+            try { LoadRecordings(); }
+            catch (Exception error)
+            {
+                SetFailure(Diagnostic.FileOperation("MIC-LIST", "Не удалось открыть сохранённые записи.", error,
+                    "Проверьте доступ к папке %LOCALAPPDATA%\\Govori\\recordings.").Message);
             }
             RefreshList();
             AddFiles(files);
@@ -211,10 +231,14 @@ namespace Govori
         private T Get<T>(string name) where T : class { return (T)Window.FindName(name); }
         private Job Selected { get { return Get<ListBox>("JobsList").SelectedItem as Job; } }
         private bool IsQueue { get { return Get<RadioButton>("QueueTab").IsChecked == true; } }
+        private bool IsDone { get { return Get<RadioButton>("DoneTab").IsChecked == true; } }
+        private bool IsRecordings { get { return Get<RadioButton>("RecordingsTab").IsChecked == true; } }
+        private ObservableCollection<Job> VisibleJobs { get { return IsQueue ? queue : IsRecordings ? recordings : history; } }
         private bool IsApi { get { return Get<RadioButton>("ApiMode").IsChecked == true; } }
         private bool HasText(Job job) { return job != null && File.Exists(TextPath(job)); }
         private string TextPath(Job job) { return Path.Combine(historyPath, job.Id + ".txt"); }
         private string RecordPath(Job job) { return Path.Combine(historyPath, job.Id + ".json"); }
+        private string QueuedJobPath(Job job) { return Path.Combine(queuePath, job.Id + ".json"); }
         private static Brush MakeBrush(string hex) { return (Brush)new BrushConverter().ConvertFromString(hex); }
         private void RefreshLanguageMenu()
         {
@@ -230,7 +254,7 @@ namespace Govori
             {
                 UiLanguage.Select(language);
                 UiLanguage.Apply(Window);
-                foreach (Job job in queue.Concat(history)) job.LanguageChanged();
+                foreach (Job job in queue.Concat(history).Concat(recordings)) job.LanguageChanged();
                 foreach (CloudModel model in models) model.LanguageChanged();
                 RefreshList();
                 RefreshGpuButton();
@@ -282,7 +306,7 @@ namespace Govori
             AutomationProperties.SetName(Get<ProgressBar>("Progress"), UiLanguage.Text(name));
         }
 
-        private void Warn(string message) { MessageBox.Show(Window, UiLanguage.Text(message), "ГОВОРИ!", MessageBoxButton.OK, MessageBoxImage.Information); }
+        private void Warn(string message) { MessageBox.Show(Window, UiLanguage.Text(message), UiLanguage.AppName, MessageBoxButton.OK, MessageBoxImage.Information); }
 
         private void ShowDiagnostic(string message, Window owner = null)
         {
@@ -300,7 +324,7 @@ namespace Govori
                 try { Clipboard.SetText(display); copy.Content = UiLanguage.Text("Скопировано"); }
                 catch (System.Runtime.InteropServices.ExternalException)
                 {
-                    MessageBox.Show(dialog, UiLanguage.Text("Буфер обмена занят. Повторите копирование."), "ГОВОРИ!");
+                    MessageBox.Show(dialog, UiLanguage.Text("Буфер обмена занят. Повторите копирование."), UiLanguage.AppName);
                 }
             }, Lime);
             actions.Children.Add(copy);
@@ -317,11 +341,13 @@ namespace Govori
 
         private void RefreshList()
         {
-            Get<ListBox>("JobsList").ItemsSource = IsQueue ? queue : history;
+            Get<ListBox>("JobsList").ItemsSource = VisibleJobs;
             Get<StackPanel>("QueueActions").Visibility = IsQueue ? Visibility.Visible : Visibility.Collapsed;
-            Get<StackPanel>("DoneActions").Visibility = IsQueue ? Visibility.Collapsed : Visibility.Visible;
-            Get<TextBlock>("EmptyTitle").Text = UiLanguage.Text(IsQueue ? "ОЧЕРЕДЬ ПУСТА" : "ИСТОРИЯ ПУСТА");
-            Get<TextBlock>("EmptyDetail").Text = UiLanguage.Text(IsQueue ? "Добавьте запись, чтобы начать" : "Здесь появится готовый текст");
+            Get<StackPanel>("DoneActions").Visibility = IsDone ? Visibility.Visible : Visibility.Collapsed;
+            Get<StackPanel>("RecordingActions").Visibility = IsRecordings ? Visibility.Visible : Visibility.Collapsed;
+            Get<TextBlock>("EmptyTitle").Text = UiLanguage.Text(IsQueue ? "ОЧЕРЕДЬ ПУСТА" : IsRecordings ? "ЗАПИСЕЙ НЕТ" : "ИСТОРИЯ ПУСТА");
+            Get<TextBlock>("EmptyDetail").Text = UiLanguage.Text(IsQueue ? "Добавьте запись, чтобы начать" :
+                IsRecordings ? "Нажмите «Записать звук», чтобы начать" : "Здесь появится готовый текст");
             Refresh();
         }
 
@@ -329,9 +355,9 @@ namespace Govori
         {
             Get<ComboBox>("ApiModels").Visibility = IsApi ? Visibility.Visible : Visibility.Collapsed;
             Get<Button>("GpuSetup").Visibility = IsApi ? Visibility.Collapsed : Visibility.Visible;
-            if (!IsApi) SetStatus("Временное аудио хранится только в памяти");
-            else if (cloudDiagnostic != null) SetFailure(cloudDiagnostic);
-            else if (cloudStatus != null) SetStatus(cloudStatus);
+            if (microphone == null && !IsApi) SetStatus("Временное аудио хранится только в памяти");
+            else if (microphone == null && cloudDiagnostic != null) SetFailure(cloudDiagnostic);
+            else if (microphone == null && cloudStatus != null) SetStatus(cloudStatus);
             Refresh();
         }
 
@@ -341,17 +367,15 @@ namespace Govori
             Job selected = Selected;
             Get<RadioButton>("QueueTab").Content = UiLanguage.Format("Очередь  {0}", queue.Count);
             Get<RadioButton>("DoneTab").Content = UiLanguage.Format("Готовые  {0}", history.Count);
-            Get<StackPanel>("EmptyState").Visibility = (IsQueue ? queue.Count : history.Count) == 0 ? Visibility.Visible : Visibility.Collapsed;
-            Get<Button>("RemoveButton").IsEnabled = selected != null && selected != active;
+            Get<RadioButton>("RecordingsTab").Content = UiLanguage.Format("Записи  {0}", recordings.Count);
+            Get<StackPanel>("EmptyState").Visibility = VisibleJobs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            Get<ListBox>("JobsList").Tag = !running;
             Get<Button>("ErrorButton").Visibility = selected != null && selected.Error != null ? Visibility.Visible : Visibility.Collapsed;
-            Get<Button>("CleanButton").IsEnabled = !running;
-            bool text = !IsQueue && HasText(selected);
+            bool text = IsDone && HasText(selected);
             Get<Button>("ViewButton").IsEnabled = text;
             Get<Button>("SaveButton").IsEnabled = text;
-            Get<Button>("DeleteTextButton").IsEnabled = text;
-            Get<Button>("ForgetButton").IsEnabled = selected != null && !text;
-            Get<Button>("ForgetButton").ToolTip = text ? UiLanguage.Text("Сначала удалите текст отдельной кнопкой") : null;
-            Get<Button>("RunButton").IsEnabled = !running || !stop.IsCancellationRequested;
+            Get<Button>("RunButton").IsEnabled = running ? !stop.IsCancellationRequested :
+                microphone == null && (!IsRecordings || selected != null);
             Get<Button>("RunButton").Content = UiLanguage.Text(running ? "■  Остановить" : "▶  Распознать");
             Get<Button>("RunButton").Background = running ? Pink : Lime;
             Get<Button>("SettingsButton").IsEnabled = !running && !cloudBusy;
@@ -361,6 +385,8 @@ namespace Govori
             Get<ComboBox>("Language").IsEnabled = !running;
             Get<ComboBox>("ApiModels").IsEnabled = !running && !cloudBusy && models.Length > 0;
             Get<ProgressBar>("Progress").Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+            Get<Button>("SaveRecordingButton").IsEnabled = IsRecordings && selected != null && !selected.IsLiveCapture;
+            RefreshRecordButton();
         }
 
         private static OpenFileDialog FilePicker()
@@ -403,16 +429,19 @@ namespace Govori
             if (files == null || files.Length == 0) return;
             int count = 0;
             int unavailable = 0;
+            bool saveFailed = false;
             foreach (string path in files)
             {
                 if (!File.Exists(path)) { unavailable++; continue; }
                 string full = Path.GetFullPath(path);
                 if (queue.Any(j => String.Equals(j.Path, full, StringComparison.OrdinalIgnoreCase))) continue;
-                queue.Add(NewJob(full));
-                count++;
+                Job job = NewJob(full);
+                job.FromMicrophone = full.StartsWith(recordingsPath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+                if (Enqueue(job)) count++;
+                else saveFailed = true;
             }
             Get<RadioButton>("QueueTab").IsChecked = true;
-            if (stop == null)
+            if (stop == null && !saveFailed)
             {
                 if (unavailable > 0)
                     SetFailure(new Diagnostic("AUDIO-ADD", "Часть файлов недоступна. Проверьте, что выбрали аудио или видео и файлы скачаны на компьютер.",
@@ -425,6 +454,55 @@ namespace Govori
 
         private static Job NewJob(string path)
         { return new Job { Id = Guid.NewGuid().ToString("N"), Path = path, Name = Path.GetFileName(path), Label = "В очереди" }; }
+
+        private bool Enqueue(Job job)
+        {
+            try
+            {
+                var record = new Job { Id = job.Id, Path = job.Path, Name = job.Name, FromMicrophone = job.FromMicrophone };
+                Store.Write(QueuedJobPath(job), Utf8.GetBytes(json.Serialize(record)));
+                queue.Add(job);
+                return true;
+            }
+            catch (Exception error)
+            {
+                SetFailure(Diagnostic.FileOperation("QUEUE-WRITE", "Не удалось сохранить пункт очереди.", error,
+                    "Проверьте доступ к папке %LOCALAPPDATA%\\Govori\\queue.").Message);
+                return false;
+            }
+        }
+
+        private void LoadQueue()
+        {
+            try
+            {
+                if (!Directory.Exists(queuePath)) return;
+                foreach (string file in Directory.EnumerateFiles(queuePath, "*.json").OrderBy(File.GetCreationTimeUtc))
+                {
+                    string id = Path.GetFileNameWithoutExtension(file);
+                    Guid parsed;
+                    if (!Guid.TryParseExact(id, "N", out parsed) || history.Any(job => job.Id == id)) continue;
+                    try
+                    {
+                        Job job = json.Deserialize<Job>(File.ReadAllText(file, Utf8));
+                        if (job == null || job.Id != id || String.IsNullOrEmpty(job.Name) || !Path.IsPathRooted(job.Path))
+                            throw new InvalidDataException("Invalid queue entry · " + Path.GetFileName(file));
+                        job.Label = "В очереди";
+                        queue.Add(job);
+                    }
+                    catch (Exception error)
+                    {
+                        SetFailure(Diagnostic.FileOperation("QUEUE-READ", "Часть очереди не удалось открыть.", error,
+                            "Проверьте доступ к папке %LOCALAPPDATA%\\Govori\\queue.").Message);
+                    }
+                }
+            }
+            catch (Exception error)
+            {
+                SetFailure(Diagnostic.FileOperation("QUEUE-READ", "Не удалось открыть очередь.", error,
+                    "Проверьте доступ к папке %LOCALAPPDATA%\\Govori\\queue.").Message);
+            }
+        }
 
         private string SourceFor(Job job)
         {
@@ -530,8 +608,181 @@ namespace Govori
             { ShowDiagnostic(new Diagnostic("APP-BROWSER", "Windows не смогла открыть ссылку. Проверьте браузер по умолчанию или скопируйте адрес.", url + "\n" + Diagnostic.Details(error)).Message); }
         }
 
+        private void RefreshRecordButton()
+        {
+            var button = Get<Button>("RecordButton");
+            bool recording = microphone != null;
+            button.IsEnabled = stop == null && !stoppingRecording;
+            button.Background = recording ? RecordingPink : Pink;
+            string action = recording ? "Остановить запись" : "Записать звук";
+            button.ToolTip = UiLanguage.Text(action);
+            AutomationProperties.SetName(button, UiLanguage.Text(action));
+            if (!recording) button.Content = UiLanguage.Text("●  Записать звук");
+            else if (stoppingRecording) button.Content = UiLanguage.Text("Сохраняю WAV…");
+            else
+            {
+                TimeSpan elapsed = recordClock.Elapsed;
+                button.Content = "■  " + elapsed.ToString(elapsed.TotalHours >= 1 ? @"h\:mm\:ss" : @"mm\:ss");
+            }
+        }
+
+        private async Task RecordAudio()
+        {
+            if (stop != null) return;
+            if (microphone != null)
+            {
+                StopRecording();
+                return;
+            }
+
+            var session = new MicrophoneRecording(recordingsPath, UiLanguage.Text("Запись"));
+            microphone = session;
+            var live = new Job { Name = UiLanguage.Text("Новая запись"), Label = "Подключаю микрофон…", FromMicrophone = true, IsLiveCapture = true };
+            recordings.Insert(0, live);
+            Get<RadioButton>("RecordingsTab").IsChecked = true;
+            Get<ListBox>("JobsList").SelectedItem = live;
+            recordClock.Reset();
+            Refresh();
+            try
+            {
+                SetStatus("Подключаю микрофон…");
+                if (await session.Started && !stoppingRecording)
+                {
+                    recordClock.Restart();
+                    recordTimer.Start();
+                    live.Label = "Идёт запись…";
+                    SetHero("ЗАПИСЫВАЮ ЗВУК");
+                    SetStatus("Запись с микрофона. Нажмите кнопку записи ещё раз, чтобы сохранить WAV.");
+                }
+                RecordingResult result = await session.Completion;
+                Job saved = NewRecording(result.Path);
+                recordings[recordings.IndexOf(live)] = saved;
+                Get<RadioButton>("RecordingsTab").IsChecked = true;
+                Get<ListBox>("JobsList").SelectedItem = saved;
+                SetHero("ЗАПИСЬ ГОТОВА");
+                SetStatus("Запись сохранена: {0}", Path.GetFileName(result.Path));
+                if (result.Warning != null) SetFailure(result.Warning.Message);
+            }
+            catch (Exception error)
+            {
+                recordings.Remove(live);
+                closeAfterRecording = false;
+                SetHero("ЕСТЬ ОШИБКА");
+                SetFailure((error as Diagnostic ?? Diagnostic.FileOperation("MIC-SAVE", "Не удалось сохранить запись.", error,
+                    "Проверьте свободное место и доступ к папке %LOCALAPPDATA%\\Govori\\recordings.")).Message);
+            }
+            finally
+            {
+                recordTimer.Stop();
+                recordClock.Reset();
+                microphone = null;
+                stoppingRecording = false;
+                Refresh();
+                if (closeAfterRecording) Window.Close();
+            }
+        }
+
+        private void StopRecording()
+        {
+            stoppingRecording = true;
+            microphone.Stop();
+            RefreshRecordButton();
+            SetStatus("Сохраняю WAV…");
+        }
+
+        private static Job NewRecording(string path)
+        {
+            Job job = NewJob(path);
+            job.FromMicrophone = true;
+            job.Label = "WAV · микрофон";
+            return job;
+        }
+
+        private void LoadRecordings()
+        {
+            if (!Directory.Exists(recordingsPath)) return;
+            foreach (string pending in Directory.EnumerateFiles(recordingsPath, "*.wav.pending"))
+            {
+                Guid id;
+                if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(Path.GetFileNameWithoutExtension(pending)), "N", out id)) continue;
+                try { MicrophoneRecording.Recover(pending, UiLanguage.Text("Восстановленная запись")); }
+                catch (Exception error)
+                {
+                    SetFailure(Diagnostic.FileOperation("MIC-RECOVER", "Не удалось восстановить прерванную запись.", error,
+                        "Проверьте доступ к папке %LOCALAPPDATA%\\Govori\\recordings.").Message);
+                }
+            }
+            foreach (string file in Directory.EnumerateFiles(recordingsPath, "*.wav")
+                .Where(path => String.Equals(Path.GetExtension(path), ".wav", StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(File.GetLastWriteTimeUtc)) recordings.Add(NewRecording(file));
+        }
+
+        private void SaveRecording()
+        {
+            Job job = Selected;
+            if (!IsRecordings || job == null || job.IsLiveCapture) return;
+            var dialog = new SaveFileDialog { FileName = job.Name, Filter = "WAV|*.wav", AddExtension = true,
+                InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) };
+            try
+            {
+                if (dialog.ShowDialog(Window) != true) return;
+                string target = Path.GetFullPath(dialog.FileName);
+                if (target.StartsWith(recordingsPath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                {
+                    ShowDiagnostic(new Diagnostic("MIC-EXPORT-LOCATION", "Выберите папку для экспорта вне внутренней папки записей.").Message);
+                    return;
+                }
+                File.Copy(job.Path, target, true);
+                SetStatus("Запись сохранена: {0}", target);
+            }
+            catch (Exception error)
+            {
+                ShowFileFailure("MIC-EXPORT", "Не удалось сохранить WAV.", error, "Выберите другую папку или имя файла.");
+            }
+        }
+
+        private void DeleteRecording(Job job)
+        {
+            if (MessageBox.Show(Window, UiLanguage.Format("Удалить запись «{0}» из приложения?", job.Name), UiLanguage.Text("Удалить запись"),
+                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            try
+            {
+                File.Delete(job.Path);
+                recordings.Remove(job);
+                Refresh();
+                SetStatus("Запись удалена из приложения");
+            }
+            catch (Exception error)
+            {
+                ShowFileFailure("MIC-DELETE", "Не удалось удалить запись.", error, "Проверьте, не открыт ли WAV в другой программе.");
+            }
+        }
+
+        private void TrashClicked(object sender, RoutedEventArgs e)
+        {
+            var button = e.OriginalSource as Button;
+            Job job = button == null || !Equals(button.Tag, "TrashJob") ? null : button.DataContext as Job;
+            if (job == null || job.IsLiveCapture || stop != null) return;
+            e.Handled = true;
+            if (recordings.Contains(job)) DeleteRecording(job);
+            else if (history.Contains(job)) DeleteHistory(job);
+            else if (queue.Contains(job))
+            {
+                try
+                {
+                    File.Delete(QueuedJobPath(job));
+                    queue.Remove(job);
+                    Refresh();
+                    SetStatus("Пункт удалён из очереди");
+                }
+                catch (Exception error)
+                { ShowFileFailure("QUEUE-DELETE", "Не удалось удалить пункт очереди.", error, "Проверьте доступ к папке %LOCALAPPDATA%\\Govori\\queue."); }
+            }
+        }
+
         private async Task RunQueue()
         {
+            if (microphone != null || (IsRecordings && Selected == null)) return;
             if (stop != null)
             {
                 stop.Cancel();
@@ -571,6 +822,7 @@ namespace Govori
                 ShowDiagnostic(message);
                 return;
             }
+            if (microphone != null) return;
 
             Job[] batch;
             if (previous == null) batch = queue.ToArray();
@@ -579,7 +831,8 @@ namespace Govori
                 string path = SourceFor(previous);
                 if (String.IsNullOrEmpty(path)) return;
                 Job next = NewJob(path);
-                queue.Add(next);
+                next.FromMicrophone = previous.FromMicrophone;
+                if (!Enqueue(next)) return;
                 batch = new[] { next };
             }
             string mode = model == null ? "gpu" : "api";
@@ -605,7 +858,6 @@ namespace Govori
                 {
                     if (stop.IsCancellationRequested || closing) break;
                     if (!queue.Contains(job)) continue;
-                    active = job;
                     job.Error = null;
                     job.Label = "Распознаю…";
                     Get<ListBox>("JobsList").SelectedItem = job;
@@ -689,12 +941,12 @@ namespace Govori
             finally
             {
                 bool cancelled = stop.IsCancellationRequested;
-                active = null;
                 stop.Dispose();
                 stop = null;
                 animation.Stop();
                 motionTime.Reset();
                 Animate();
+                Clean();
                 if (!closing)
                 {
                     ResumeIdle();
@@ -725,7 +977,23 @@ namespace Govori
 
         private void OnClose(object sender, CancelEventArgs e)
         {
-            if (stop != null && MessageBox.Show(Window, UiLanguage.Text("Остановить очередь и закрыть приложение?"), "ГОВОРИ!",
+            if (microphone != null)
+            {
+                if (closeAfterRecording || MessageBox.Show(Window, UiLanguage.Text("Остановить запись, сохранить WAV и закрыть приложение?"),
+                    UiLanguage.AppName, MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+                if (microphone != null)
+                {
+                    e.Cancel = true;
+                    closeAfterRecording = true;
+                    StopRecording();
+                    return;
+                }
+            }
+            if (stop != null && MessageBox.Show(Window, UiLanguage.Text("Остановить очередь и закрыть приложение?"), UiLanguage.AppName,
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) { e.Cancel = true; return; }
             closing = true;
             idleMascot.Pause();
@@ -903,7 +1171,8 @@ namespace Govori
 
         private void SaveResult(Job job, string result)
         {
-            var record = new Job { Id = job.Id, Name = job.Name, Path = job.Path, Model = job.Model, Cost = job.Cost };
+            var record = new Job { Id = job.Id, Name = job.Name, Path = job.Path, Model = job.Model, Cost = job.Cost,
+                FromMicrophone = job.FromMicrophone };
             string path = TextPath(job);
             Store.Write(path, Utf8.GetBytes(String.IsNullOrWhiteSpace(result) ? "Речь не распознана." + Environment.NewLine : result));
             try { Store.Write(RecordPath(job), Utf8.GetBytes(json.Serialize(record))); }
@@ -926,11 +1195,10 @@ namespace Govori
         private static UiMessage ModelSize(long bytes)
         { return new UiMessage("{0:0.0} МБ", bytes / (1024.0 * 1024.0)); }
 
-        private void Clean(bool interactive = true)
+        private void Clean()
         {
             try
             {
-                int count = 0;
                 if (Directory.Exists(historyPath))
                 {
                     foreach (string file in Directory.EnumerateFiles(historyPath, "*.pending"))
@@ -938,29 +1206,36 @@ namespace Govori
                         string name = Path.GetFileNameWithoutExtension(file);
                         Guid id;
                         if ((name.EndsWith(".txt") || name.EndsWith(".json")) && Guid.TryParseExact(Path.GetFileNameWithoutExtension(name), "N", out id))
-                        { File.Delete(file); count++; }
+                            File.Delete(file);
                     }
                     foreach (string file in Directory.EnumerateFiles(historyPath, "*.txt"))
                     {
                         Guid id;
                         if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "N", out id) && !File.Exists(Path.ChangeExtension(file, ".json")))
-                        { File.Delete(file); count++; }
+                            File.Delete(file);
                     }
                 }
-                if (File.Exists(keyPath + ".pending")) { File.Delete(keyPath + ".pending"); count++; }
-                if (interactive)
+                if (Directory.Exists(queuePath))
                 {
-                    if (count == 0) SetStatus("Временных файлов приложения нет");
-                    else SetStatus("Удалено временных файлов: {0}", count);
+                    foreach (string pending in Directory.EnumerateFiles(queuePath, "*.json.pending"))
+                    {
+                        Guid id;
+                        if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(Path.GetFileNameWithoutExtension(pending)), "N", out id))
+                            File.Delete(pending);
+                    }
+                    foreach (Job job in history)
+                    {
+                        string queued = QueuedJobPath(job);
+                        if (File.Exists(queued)) File.Delete(queued);
+                    }
                 }
+                if (File.Exists(keyPath + ".pending")) File.Delete(keyPath + ".pending");
             }
             catch (Exception error)
             {
                 if (!(error is IOException) && !(error is UnauthorizedAccessException)) throw;
-                var failure = Diagnostic.FileOperation("STORAGE-CLEAN", "Не удалось очистить временные файлы.", error,
-                    "Проверьте доступ к папке %LOCALAPPDATA%\\Govori.");
-                if (interactive) ShowDiagnostic(failure.Message);
-                else SetFailure(failure.Message);
+                SetFailure(Diagnostic.FileOperation("STORAGE-CLEAN", "Не удалось очистить временные файлы.", error,
+                    "Проверьте доступ к папке %LOCALAPPDATA%\\Govori.").Message);
             }
         }
 
@@ -1017,22 +1292,20 @@ namespace Govori
             { ShowFileFailure("TXT-EXPORT", "Не удалось сохранить TXT.", error, "Выберите другую папку или имя файла.", owner); }
         }
 
-        private void DeleteText()
+        private void DeleteHistory(Job job)
         {
-            Job job = Selected;
-            if (!HasText(job)) return;
-            if (MessageBox.Show(Window, UiLanguage.Format("Удалить текст задания «{0}» из приложения?", job.Name), UiLanguage.Text("Удаление текста"),
+            if (MessageBox.Show(Window, UiLanguage.Format("Удалить задание «{0}» и его текст из истории?", job.Name), UiLanguage.Text("Убрать из истории"),
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-            try { File.Delete(TextPath(job)); SetResultLabel(job); Refresh(); SetStatus("Текст удалён из приложения"); }
-            catch (Exception error)
-            { ShowFileFailure("HISTORY-TEXT-DELETE", "Не удалось удалить текст из истории.", error, "Проверьте, не открыт ли TXT в другой программе."); }
-        }
-
-        private void Forget()
-        {
-            Job job = Selected;
-            if (job == null || HasText(job)) return;
-            try { File.Delete(RecordPath(job)); history.Remove(job); Refresh(); SetStatus("Задание убрано из истории"); }
+            try
+            {
+                if (Directory.Exists(queuePath)) File.Delete(QueuedJobPath(job));
+                File.Delete(TextPath(job));
+                SetResultLabel(job);
+                File.Delete(RecordPath(job));
+                history.Remove(job);
+                Refresh();
+                SetStatus("Задание убрано из истории");
+            }
             catch (Exception error)
             { ShowFileFailure("HISTORY-DELETE", "Не удалось убрать задание из истории.", error, "Проверьте доступ к папке %LOCALAPPDATA%\\Govori\\history."); }
         }

@@ -41,6 +41,8 @@ namespace Govori
         private static readonly Geometry OpenGlove = Path("M-11,8 C-21,4 -18,-4 -12,-3 L-6,0 C-11,-8 -11,-15 -6,-17 C-1,-18 1,-8 2,-5 C3,-11 7,-22 12,-19 C16,-17 12,-8 11,-4 C17,-10 23,-10 24,-5 C24,-1 19,4 16,8 Q14,20 2,19 Q-7,19 -11,8 Z");
         private static readonly Geometry ClosedGlove = Path("M-14,6 Q-20,1 -14,-6 Q-11,-12 -5,-11 Q0,-17 6,-12 Q13,-15 18,-8 Q24,-1 19,6 Q17,13 9,15 L-2,17 Q-11,16 -14,6 Z");
         private static readonly Geometry PalmGlove = Path("M-13,9 C-20,7 -20,-1 -13,-3 L-8,-2 Q-7,-15 -2,-16 Q5,-16 3,-6 Q9,-19 14,-15 Q18,-12 13,-3 Q22,-10 25,-4 Q26,1 19,7 L16,12 Q12,21 2,20 Q-7,20 -13,9 Z");
+        private static readonly Geometry HipGlove = Path("M-11,-7 Q-13,-13 -7,-15 Q1,-17 4,-10 L9,-11 Q14,-10 14,-5 Q19,-2 17,3 Q17,9 11,12 Q3,16 -6,13 Q-14,10 -14,1 Q-14,-4 -11,-7 Z");
+        private static readonly Geometry HipCreases = Path("M-8,-6 Q-4,-9 4,-7 M-9,0 Q-5,-2 1,0 M-7,6 Q-3,4 2,5");
         private static readonly Geometry Shoe = Path("M-13,-9 Q-6,-13 4,-7 Q9,-6 12,-9 C23,-12 35,-5 35,5 Q35,14 25,16 C11,21 -13,16 -18,10 Q-23,3 -13,-9 Z");
         private static readonly Geometry ShoeBottom = Path("M-18,5 C-4,13 18,15 35,6 Q34,15 26,17 C10,21 -13,17 -18,10 Z");
         private static readonly Geometry ShoeMarks = Path("M1,-6 L6,-2 M8,-7 L13,-3");
@@ -212,15 +214,14 @@ namespace Govori
             DrawShoe(draw, stance.LeftFoot, true, -6);
             DrawShoe(draw, stance.RightFoot, false, 5);
 
-            Point leftHand = matrix.Transform(P(-77, 29)), rightHand = matrix.Transform(P(77, 26));
-            Limb(draw, Arm, matrix.Transform(P(-78, -7)), leftHand, -30, 8);
-            Limb(draw, Arm, matrix.Transform(P(76, -11)), rightHand, 30, 8);
             draw.PushTransform(new MatrixTransform(matrix));
+            DrawHipArm(draw, -1, 35);
+            DrawHipArm(draw, 1, 31);
             DrawBody(draw);
             DrawFace(draw, whistling ? Face.Whistle : Face.Grin, idleGaze);
+            DrawHipGlove(draw, true, 35, -14);
+            DrawHipGlove(draw, false, 31, 14);
             draw.Pop();
-            DrawHand(draw, HandTransform(leftHand, true, idleLean - 28), Glove.Closed);
-            DrawHand(draw, HandTransform(rightHand, false, idleLean + 25), Glove.Closed);
 
             if (whistling)
             {
@@ -228,6 +229,20 @@ namespace Govori
                 FloatNote(draw, FirstNote, P(311, 103), phase);
                 FloatNote(draw, SecondNote, P(341, 86), (phase + .5) % 1);
             }
+        }
+
+        private static void DrawHipArm(DrawingContext draw, int side, double handHeight)
+        {
+            draw.DrawGeometry(null, Arm, Curve(P(side * 78, -14), P(side * 122, -9),
+                P(side * 122, handHeight - 11), P(side * 103, handHeight - 2)));
+        }
+
+        private static void DrawHipGlove(DrawingContext draw, bool left, double height, double angle)
+        {
+            draw.PushTransform(new MatrixTransform(HandTransform(P(left ? -91 : 91, height), left, angle)));
+            draw.DrawGeometry(Cream, Detail, HipGlove);
+            draw.DrawGeometry(null, Fine, HipCreases);
+            draw.Pop();
         }
 
         private static void IdleLeg(DrawingContext draw, Point hip, Point foot, int side, double dip)

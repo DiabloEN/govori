@@ -34,7 +34,9 @@ namespace Govori
         {
             if (message == null || UiLanguage.Current == "ru") return message;
             string summary = Summary(message);
-            return String.Join("\n", summary.Split('\n').Select(UiLanguage.Text)) + message.Substring(summary.Length);
+            string translated = String.Join("\n", summary.Split('\n').Select(UiLanguage.Text));
+            return summary.Length == message.Length ? translated : translated + "\n\n" +
+                UiLanguage.AppName + " · " + message.Substring(summary.Length + Marker.Length);
         }
 
         internal static bool HasCodePrefix(string message, string prefix)

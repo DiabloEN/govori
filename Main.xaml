@@ -1,7 +1,7 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="ГОВОРИ!" Width="1160" Height="820" MinWidth="900" MinHeight="700"
+        Title="{DynamicResource 'ГОВОРИ!'}" Width="1160" Height="820" MinWidth="900" MinHeight="700"
         WindowStyle="None" WindowStartupLocation="CenterScreen" AllowDrop="True"
         FontFamily="Segoe UI" FontSize="14" Background="#F5F0E4" Foreground="#181715"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
@@ -73,7 +73,7 @@
             <Grid Background="{StaticResource Ink}">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="18,0">
                     <ContentControl x:Name="HeaderLogo" Width="30" Height="26" Margin="0,0,8,0" />
-                    <TextBlock Text="ГОВОРИ!" FontFamily="Impact" FontSize="25" Foreground="#FFF9EC" VerticalAlignment="Center" />
+                    <TextBlock Text="{DynamicResource 'ГОВОРИ!'}" FontFamily="Impact" FontSize="25" Foreground="#FFF9EC" VerticalAlignment="Center" />
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                     <Button x:Name="UiLanguageButton" Style="{StaticResource ChromeButton}" Width="63" FontSize="13"
@@ -102,7 +102,12 @@
                         <Grid Margin="19,9,19,15">
                             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                             <StackPanel Margin="0,0,0,10">
-                                <TextBlock Text="{DynamicResource 'АУДИО И ВИДЕО В ТЕКСТ'}" Style="{StaticResource Mono}" Foreground="{StaticResource Muted}" Margin="2,1,0,0" />
+                                <DockPanel LastChildFill="True">
+                                    <Button x:Name="RecordButton" DockPanel.Dock="Right" Style="{StaticResource Button}" Background="#FFC2DD"
+                                            Padding="9,3" Margin="8,0,0,2" Content="{DynamicResource '●  Записать звук'}" />
+                                    <TextBlock Text="{DynamicResource 'АУДИО И ВИДЕО В ТЕКСТ'}" Style="{StaticResource Mono}"
+                                               Foreground="{StaticResource Muted}" Margin="2,1,0,0" VerticalAlignment="Center" />
+                                </DockPanel>
                                 <Viewbox Height="63" HorizontalAlignment="Left" StretchDirection="DownOnly">
                                     <TextBlock Text="{DynamicResource 'РАСШИФРОВКА'}" FontFamily="Impact" FontSize="64" LineHeight="63" />
                                 </Viewbox>
@@ -174,17 +179,47 @@
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="9,0">
                                 <RadioButton x:Name="QueueTab" Style="{StaticResource Mode}" GroupName="Views" IsChecked="True" Content="{DynamicResource 'Очередь  0'}" />
                                 <RadioButton x:Name="DoneTab" Style="{StaticResource Mode}" GroupName="Views" Margin="5,0,0,0" Content="{DynamicResource 'Готовые  0'}" />
+                                <RadioButton x:Name="RecordingsTab" Style="{StaticResource Mode}" GroupName="Views" Margin="5,0,0,0" Content="{DynamicResource 'Записи  {0}'}" />
                             </StackPanel>
                         </Border>
                         <ListBox x:Name="JobsList" Grid.Row="1" BorderThickness="0" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="{DynamicResource 'Задания'}">
                             <ListBox.ItemTemplate><DataTemplate>
                                 <Grid>
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="200"/></Grid.ColumnDefinitions>
-                                    <Border Width="24" Height="24" BorderBrush="#181715" BorderThickness="1" Background="#DAF85A" HorizontalAlignment="Left">
-                                        <TextBlock Text="≋" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="200"/><ColumnDefinition Width="38"/></Grid.ColumnDefinitions>
+                                    <Border Width="24" Height="24" BorderBrush="#181715" BorderThickness="1" HorizontalAlignment="Left">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Background" Value="{StaticResource Lime}" />
+                                                <Style.Triggers><DataTrigger Binding="{Binding FromMicrophone}" Value="True">
+                                                    <Setter Property="Background" Value="#FFC2DD"/>
+                                                </DataTrigger></Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <TextBlock Text="{Binding Marker}" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                     </Border>
                                     <TextBlock Grid.Column="1" Text="{Binding Name}" ToolTip="{Binding Path}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                                     <TextBlock Grid.Column="2" Text="{Binding Label}" ToolTip="{Binding Error}" Foreground="{StaticResource Muted}" Margin="8,0,0,0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                                    <Button Grid.Column="3" Tag="TrashJob" Margin="8,0,0,0" Padding="4,2" Background="Transparent"
+                                            ToolTip="{DynamicResource 'Удалить этот пункт'}" AutomationProperties.Name="{DynamicResource 'Удалить этот пункт'}">
+                                        <Path Width="15" Height="15" Stretch="Uniform" Stroke="{StaticResource Ink}" StrokeThickness="1.6"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                              Data="M2,4 H15 M6,4 V2 H11 V4 M4,5 L5,15 H12 L13,5 M7,7 V12 M10,7 V12" />
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource Button}">
+                                                <Setter Property="BorderThickness" Value="1"/>
+                                                <Setter Property="IsEnabled" Value="False"/>
+                                                <Style.Triggers>
+                                                    <MultiDataTrigger>
+                                                        <MultiDataTrigger.Conditions>
+                                                            <Condition Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True"/>
+                                                            <Condition Binding="{Binding IsLiveCapture}" Value="False"/>
+                                                        </MultiDataTrigger.Conditions>
+                                                        <Setter Property="IsEnabled" Value="True"/>
+                                                    </MultiDataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
                                 </Grid>
                             </DataTemplate></ListBox.ItemTemplate>
                         </ListBox>
@@ -196,15 +231,14 @@
                             <Grid Margin="9,0">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <StackPanel x:Name="QueueActions" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button x:Name="RemoveButton" Style="{StaticResource Button}" Content="{DynamicResource 'Убрать из очереди'}" />
-                                    <Button x:Name="ErrorButton" Style="{StaticResource Button}" Content="{DynamicResource 'Что случилось?'}" Margin="6,0,0,0" Visibility="Collapsed"/>
-                                    <Button x:Name="CleanButton" Style="{StaticResource Button}" Content="{DynamicResource 'Очистить остатки'}" Margin="6,0,0,0" ToolTip="{DynamicResource 'Удалить временные файлы приложения'}"/>
+                                    <Button x:Name="ErrorButton" Style="{StaticResource Button}" Content="{DynamicResource 'Что случилось?'}" Visibility="Collapsed"/>
                                 </StackPanel>
                                 <StackPanel x:Name="DoneActions" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
                                     <Button x:Name="ViewButton" Style="{StaticResource Button}" Content="{DynamicResource 'Открыть текст'}"/>
                                     <Button x:Name="SaveButton" Style="{StaticResource Button}" Content="{DynamicResource 'Сохранить TXT'}" Margin="6,0,0,0"/>
-                                    <Button x:Name="DeleteTextButton" Style="{StaticResource Button}" Content="{DynamicResource 'Удалить текст'}" Background="#FFC2DD" Margin="6,0,0,0"/>
-                                    <Button x:Name="ForgetButton" Style="{StaticResource Button}" Content="{DynamicResource 'Убрать из истории'}" Margin="6,0,0,0"/>
+                                </StackPanel>
+                                <StackPanel x:Name="RecordingActions" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                                    <Button x:Name="SaveRecordingButton" Style="{StaticResource Button}" Content="{DynamicResource 'Сохранить WAV'}"/>
                                 </StackPanel>
                                 <Button x:Name="RunButton" Grid.Column="1" Style="{StaticResource Button}" Background="{StaticResource Lime}"
                                         Content="{DynamicResource '▶  Распознать очередь'}" MinWidth="174" VerticalAlignment="Center" Margin="7,0,0,0" />

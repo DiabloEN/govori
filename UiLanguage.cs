@@ -20,6 +20,7 @@ namespace Govori
 
         private static string current = SystemDefault(CultureInfo.CurrentUICulture);
         internal static string Current { get { return current; } }
+        internal static string AppName { get { return Text("ГОВОРИ!"); } }
 
         internal static string SystemDefault(CultureInfo culture)
         { return culture.TwoLetterISOLanguageName == "ru" ? "ru" : "en"; }
