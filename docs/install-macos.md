@@ -2,7 +2,7 @@
 
 Нужен **Mac с Apple Silicon (M1 и новее)** и **macOS 14 Sonoma или новее**. Эта сборка не подходит для Mac с процессором Intel. Тип процессора и версию macOS можно посмотреть в меню ** → Об этом Mac**.
 
-[**Скачать Govori-macOS-arm64.pkg**](https://github.com/DiabloEN/speak/releases/download/macos-v1.6.10.1/Govori-macOS-arm64.pkg) · [Страница выпуска](https://github.com/DiabloEN/speak/releases/tag/macos-v1.6.10.1)
+[**Скачать Govori-macOS-arm64.pkg**](https://github.com/DiabloEN/speak/releases/download/macos-v1.6.10.2/Govori-macOS-arm64.pkg) · [Страница выпуска](https://github.com/DiabloEN/speak/releases/tag/macos-v1.6.10.2)
 
 ## Установка
 
