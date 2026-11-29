@@ -7,7 +7,7 @@
 [![Скачать для Windows x64](assets/download-windows.svg)](https://github.com/DiabloEN/speak/releases/latest/download/Govori.exe)
 [![Скачать Portable для Windows x64](assets/download-portable.svg)](https://github.com/DiabloEN/speak/releases/latest/download/Govori-Windows-x64.zip)
 
-[![Скачать для macOS Apple Silicon](assets/download-macos.svg)](https://github.com/DiabloEN/speak/releases/download/macos-v1.6.10.2/Govori-macOS-arm64.pkg) [![Help · Как установить на Mac](assets/install-macos-help.svg)](docs/install-macos.md)
+[![Скачать для macOS Apple Silicon](assets/download-macos.svg)](https://github.com/DiabloEN/speak/releases/download/macos-v1.6.10.4/Govori-macOS-arm64.pkg) [![Help · Как установить на Mac](assets/install-macos-help.svg)](docs/install-macos.md)
 
 Mac: Apple Silicon (M1 и новее), macOS 14+. Если Apple блокирует открытие установщика, нажмите **Help** рядом с кнопкой скачивания.
 
