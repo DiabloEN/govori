@@ -1,11 +1,15 @@
 # <img src="Govori-logo.svg" alt="" width="24" height="24" valign="middle"> ГОВОРИ!
 
-ГОВОРИ! расшифровывает аудио и видео на Windows x64. Перетащите файлы в окно, выберите движок и нажмите **Распознать**. В общем списке **Записи** исходник и его расшифровки открываются из одной строки.
+ГОВОРИ! расшифровывает аудио и видео на Windows x64 и macOS Apple Silicon. Перетащите файлы в окно, выберите движок и нажмите **Распознать**. В общем списке **Записи** исходник и его расшифровки открываются из одной строки.
 
 ## Скачать и запустить
 
 [![Скачать для Windows x64](assets/download-windows.svg)](https://github.com/DiabloEN/speak/releases/latest/download/Govori.exe)
 [![Скачать Portable для Windows x64](assets/download-portable.svg)](https://github.com/DiabloEN/speak/releases/latest/download/Govori-Windows-x64.zip)
+
+[![Скачать для macOS Apple Silicon](assets/download-macos.svg)](https://github.com/DiabloEN/speak/releases/download/macos-v1.6.10.1/Govori-macOS-arm64.pkg) · [**Help · Как установить на Mac**](docs/install-macos.md)
+
+Mac: Apple Silicon (M1 и новее), macOS 14+. Если Apple блокирует открытие установщика, нажмите **Help** рядом с кнопкой скачивания.
 
 Если импорт движка на новой системе сообщает об отсутствующей системной DLL, установите [Microsoft Visual C++ Redistributable x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
 
