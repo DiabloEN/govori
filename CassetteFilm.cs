@@ -9,12 +9,14 @@ namespace Govori
     {
         internal const int Frames = 52;
         internal const int Fps = 12;
-        private const int FramesPerWrittenLine = 17;
+        private const int StrokeFrames = 12;
+        private const int LineReturnFrames = 7;
+        private const int PageReturnFrames = 10;
+        private const int FramesPerWrittenLine = StrokeFrames + LineReturnFrames;
         private const int LinesPerPage = 3;
-        private const int ResetFrames = 10;
-        private const int WritingFrames = LinesPerPage * FramesPerWrittenLine;
-        internal const int RecordingFrames = WritingFrames + ResetFrames;
+        internal const int RecordingFrames = (LinesPerPage - 1) * FramesPerWrittenLine + StrokeFrames + PageReturnFrames;
         private const double WritingStartX = 235, WritingWidth = 42;
+        private readonly DrawingVisual picture = new DrawingVisual();
         private int frame = -1;
         private int recordingFrame = -1;
         private double stageLeft, stageRight = 390;
@@ -27,6 +29,7 @@ namespace Govori
         private static readonly Brush DarkPink = ColorBrush("#B84D70");
         private static readonly Brush Lime = ColorBrush("#DAF85A");
         private static readonly Brush Sole = ColorBrush("#B96549");
+        private static readonly Brush ShoeToeColor = ColorBrush("#C77755");
         private static readonly Brush Disc = ColorBrush("#F3DEAE");
         private static readonly Brush DiscLines = ColorBrush("#B39368");
         private static readonly Brush Floor = ColorBrush("#554467");
@@ -41,6 +44,7 @@ namespace Govori
         private static readonly Pen TapeFill = Stroke(Lime, 5);
         private static readonly Pen Highlight = Stroke(Cream, 2.4);
         private static readonly Pen Rays = Stroke(DiscLines, 1.3);
+        private static readonly Pen PageFold = Stroke(ColorBrush("#D1AE7A"), 1.25);
 
         private static readonly Geometry Housing = Path("M-72,-53 Q-33,-57 65,-57 C78,-57 84,-50 84,-38 L87,35 Q87,50 74,53 L-70,57 Q-86,57 -87,43 L-90,-34 Q-91,-50 -72,-53 Z");
         private static readonly Geometry Panel = Path("M-76,-32 L69,-39 L73,29 L-73,38 Z");
@@ -51,10 +55,25 @@ namespace Govori
         private static readonly Geometry ClosedGlove = Path("M-14,6 Q-20,1 -14,-6 Q-11,-12 -5,-11 Q0,-17 6,-12 Q13,-15 18,-8 Q24,-1 19,6 Q17,13 9,15 L-2,17 Q-11,16 -14,6 Z");
         private static readonly Geometry PalmGlove = Path("M-13,9 C-20,7 -20,-1 -13,-3 L-8,-2 Q-7,-15 -2,-16 Q5,-16 3,-6 Q9,-19 14,-15 Q18,-12 13,-3 Q22,-10 25,-4 Q26,1 19,7 L16,12 Q12,21 2,20 Q-7,20 -13,9 Z");
         private static readonly Geometry HipGlove = Path("M-11,-7 Q-13,-13 -7,-15 Q1,-17 4,-10 L9,-11 Q14,-10 14,-5 Q19,-2 17,3 Q17,9 11,12 Q3,16 -6,13 Q-14,10 -14,1 Q-14,-4 -11,-7 Z");
-        private static readonly Geometry HipCreases = Path("M-8,-6 Q-4,-9 4,-7 M-9,0 Q-5,-2 1,0 M-7,6 Q-3,4 2,5");
-        private static readonly Geometry Shoe = Path("M-13,-9 Q-6,-13 4,-7 Q9,-6 12,-9 C23,-12 35,-5 35,5 Q35,14 25,16 C11,21 -13,16 -18,10 Q-23,3 -13,-9 Z");
-        private static readonly Geometry ShoeBottom = Path("M-18,5 C-4,13 18,15 35,6 Q34,15 26,17 C10,21 -13,17 -18,10 Z");
-        private static readonly Geometry ShoeMarks = Path("M1,-6 L6,-2 M8,-7 L13,-3");
+        private static readonly Geometry HipCreases = Path("M-8,-6 Q-6,-7.5 -2,-7.5 M-9,0 Q-7,-1.1 -4,-1 M-7,6 Q-5,4.8 -2.5,4.8");
+        // Seen from the back, the planted fingers curl down onto the page.
+        private static readonly Geometry RestCuff = Path("M-16,-4 C-18,-7 -15,-12 -12,-13 Q-10,-14 -9,-12 L-7,-9 L-12,-2 Q-15,-1 -16,-4 Z");
+        private static readonly Geometry RestingGlove = Path("M-13,-5 C-11,-11 -4,-12 2,-10 C8,-9 13,-5 15,-1 C17,3 15,5 12,5 Q10,5 9,4 C9,8 5,9 2,6 C1,10 -3,10 -5,7 Q-7,5 -8,2 C-12,1 -14,-1 -13,-5 Z");
+        private static readonly Geometry RestingFingers = Path("M9,4 Q8,0 4,-2 M2,6 Q1,2 -3,0");
+
+        // A single uninterrupted dorsal contour covers the shaft. Its lower
+        // scallops are the bent finger pads in contact with the pencil.
+        private static readonly Geometry WritingCuff = Path("M11,-8 C13,-11 16,-10 18,-6 Q20,-2 16,1 L12,1 Z");
+        private static readonly Geometry WritingGlove = Path("M14,-6 C10,-12 3,-12 -3,-9 C-8,-7 -12,-2 -12,2 C-12,5 -9,7 -6,5 C-6,9 -2,10 1,8 C3,11 7,10 10,7 C15,5 17,-1 14,-6 Z");
+        private static readonly Geometry WritingFingers = Path("M-6,5 C-6,2 -3,-2 0,-3 M1,8 Q0,5 3,2");
+        private static readonly Geometry Shoe = Path("M-16,4 Q-18,-5 -13,-10 Q-6,-14 6,-9 C13,-16 27,-15 34,-7 C42,2 39,11 32,15 Q23,20 6,17 Q-3,16 -12,13 Q-18,11 -16,4 Z");
+        private static readonly Geometry ShoeBottom = Path("M-16,6 Q-6,11 6,12 Q25,17 37,8 Q35,15 27,17 Q16,20 6,17 Q-5,16 -12,13 Q-17,11 -16,6 Z");
+        private static readonly Geometry ShoeCollar = Path("M-13,-10 Q-16,-15 -10,-18 Q-3,-22 5,-17 Q12,-14 9,-10 Q5,-5 -4,-6 Q-10,-6 -13,-10 Z");
+        private static readonly Geometry ShoeOpening = Path("M-10,-13 Q-5,-18 2,-16 Q8,-14 6,-12 Q2,-9 -5,-10 Q-10,-10 -10,-13 Z");
+        private static readonly Geometry ShoeFrontRim = Path("M-13,-13 Q-11,-10 -5,-9 Q4,-8 10,-13 Q10,-10 8,-8 Q3,-5 -5,-6 Q-11,-7 -13,-10 Z");
+        private static readonly Geometry ShoeFrontEdge = Path("M-13,-13 Q-11,-10 -5,-9 Q4,-8 10,-13");
+        private static readonly Geometry ShoeToe = Path("M7,-9 C15,-15 27,-14 33,-7 Q39,-1 37,8 Q23,16 12,11 Q8,7 7,-9 Z");
+        private static readonly Geometry ShoeToeSeam = Path("M7,-9 C6,-4 8,5 12,11");
         private static readonly Geometry EyeOpen = Path("M-8,-19 C3,-22 12,-13 15,-2 C20,9 14,20 6,22 C-5,25 -14,17 -16,5 C-19,-6 -17,-15 -8,-19 Z");
         private static readonly Geometry EyeNarrow = Path("M-15,-13 Q0,-13 16,2 C17,11 13,18 6,20 C-7,23 -17,13 -17,1 Z");
         private static readonly Geometry Pupil = Path("M-2,-12 C4,-13 8,-6 8,1 C8,7 5,12 1,12 C-5,13 -8,7 -8,2 L0,0 L-7,-5 Q-6,-11 -2,-12 Z");
@@ -69,7 +88,20 @@ namespace Govori
         private static readonly Geometry WhistleMouth = Path("M-2,27 C-1,21 5,17 12,18 C19,18 22,22 20,28 C18,34 10,37 4,35 Q-2,34 -2,27 Z");
         private static readonly Geometry WhistleCheeks = Path("M-20,23 Q-14,25 -10,23 M25,20 Q29,18 32,14");
         private static readonly Geometry FirstNote = Path("M0,17 V1 L13,-2 V13 C13,17 10,19 7,18 C3,18 4,12 10,12 V4 L3,5 V17 C3,21 0,23 -3,22 C-7,22 -5,17 0,17 Z");
+        private static readonly Drawing StageBackdrop = MakeBackdrop();
         private static readonly Geometry SecondNote = Path("M0,13 V0 L9,-2 V2 L3,4 V13 C3,17 0,19 -3,18 C-6,17 -5,13 0,13 Z");
+        private const double WhistlePhrase = 4.65;
+        private static readonly WhistleCue[] WhistleCues =
+        {
+            new WhistleCue(FirstNote, .04, .87, 101, 65, 1.08),
+            new WhistleCue(SecondNote, .31, .76, 78, 90, .90),
+            new WhistleCue(SecondNote, 1.20, .95, 110, 80, 1.03),
+            new WhistleCue(FirstNote, 1.86, .84, 117, 56, 1.02),
+            new WhistleCue(SecondNote, 2.09, .80, 80, 85, .92),
+            new WhistleCue(FirstNote, 3.07, 1.04, 107, 71, 1.13),
+            new WhistleCue(SecondNote, 3.59, .95, 111, 64, .88),
+            new WhistleCue(FirstNote, 3.91, .82, 92, 91, .97)
+        };
         private static readonly Geometry PaperBurst = Path("M318,41 L329,50 M340,34 L344,47 M362,44 L356,54");
         private static readonly Geometry CatchBurst = Path("M47,74 L54,93 M30,97 L44,104 M37,129 L45,123");
         private static readonly Geometry SnapBurst = Path("M110,38 L122,49 M128,28 L135,42 M226,29 L221,41");
@@ -87,6 +119,22 @@ namespace Govori
         private static readonly Geometry WritingEye = Path("M-15,-11 Q-3,-15 12,-10 C17,-4 18,8 13,17 Q7,27 -5,24 Q-18,20 -18,5 Q-19,-4 -15,-11 Z");
         private static readonly Geometry WritingLeftBrow = Path("M-48,-24 Q-36,-35 -25,-29 L-11,-21 Q-31,-27 -47,-20 Z");
         private static readonly Geometry WritingRightBrow = Path("M-2,-23 Q13,-34 28,-31 L36,-26 Q17,-28 1,-19 Z");
+
+        private struct WhistleCue
+        {
+            internal readonly Geometry Shape;
+            internal readonly double Start, Lifetime, Distance, Rise, Size;
+
+            internal WhistleCue(Geometry shape, double start, double lifetime, double distance, double rise, double size)
+            {
+                Shape = shape;
+                Start = start;
+                Lifetime = lifetime;
+                Distance = distance;
+                Rise = rise;
+                Size = size;
+            }
+        }
 
         private enum Face { Listen, Narrow, Wide, Grit, Blink, Grin, Whistle }
         private enum Glove { Open, Closed, Palm }
@@ -145,7 +193,26 @@ namespace Govori
             Key(52, 198,117,-5,1,1,Face.Listen, 97,93,Glove.Palm, 291,144,Glove.Closed, 148,219,245,219)
         };
 
-        internal CassetteFilm() { Width = 390; Height = 255; }
+        internal CassetteFilm()
+        {
+            Width = 390;
+            Height = 255;
+            AddVisualChild(picture);
+            Redraw();
+        }
+
+        protected override int VisualChildrenCount { get { return 1; } }
+
+        protected override Visual GetVisualChild(int index)
+        {
+            if (index != 0) throw new ArgumentOutOfRangeException("index");
+            return picture;
+        }
+
+        private void Redraw()
+        {
+            using (DrawingContext draw = picture.RenderOpen()) DrawFrame(draw);
+        }
 
         internal void SetIdle(Point? pointer, double whistleTime)
         {
@@ -162,7 +229,7 @@ namespace Govori
             idleGaze = gaze;
             idleLean = lean;
             idleWhistle = whistleTime;
-            InvalidateVisual();
+            Redraw();
         }
 
         internal void SetStageEdges(double left, double right)
@@ -170,7 +237,7 @@ namespace Govori
             if (Math.Abs(stageLeft - left) < .1 && Math.Abs(stageRight - right) < .1) return;
             stageLeft = left;
             stageRight = right;
-            InvalidateVisual();
+            Redraw();
         }
 
         internal void SetFrame(int value)
@@ -179,7 +246,7 @@ namespace Govori
             if (next == frame) return;
             frame = next;
             recordingFrame = -1;
-            InvalidateVisual();
+            Redraw();
         }
 
         internal void SetRecordingFrame(int value)
@@ -188,10 +255,10 @@ namespace Govori
             if (next == recordingFrame) return;
             recordingFrame = next;
             frame = -1;
-            InvalidateVisual();
+            Redraw();
         }
 
-        protected override void OnRender(DrawingContext draw)
+        private void DrawFrame(DrawingContext draw)
         {
             Background(draw, frame);
             if (recordingFrame >= 0)
@@ -214,10 +281,10 @@ namespace Govori
 
             draw.DrawEllipse(Floor, null, P(195, 233), tick == 23 ? 67 : 113, tick == 23 ? 4 : 9);
             if (tick >= 25 && tick <= 33) DrawPaper(draw, pose);
-            Limb(draw, Leg, matrix.Transform(P(-43, 44)), pose.LeftFoot, -23, -22);
-            Limb(draw, Leg, matrix.Transform(P(43, 41)), pose.RightFoot, 27, -14);
-            DrawShoe(draw, pose.LeftFoot, true, tick == 23 ? -34 : -6);
-            DrawShoe(draw, pose.RightFoot, false, tick == 23 ? 29 : 5);
+            Point leftHip = matrix.Transform(P(-43, 44));
+            Point rightHip = matrix.Transform(P(43, 41));
+            DrawLegAndShoe(draw, leftHip, leftHip + new Vector(-23, -22), pose.LeftFoot, true, tick == 23 ? -34 : -6);
+            DrawLegAndShoe(draw, rightHip, rightHip + new Vector(27, -14), pose.RightFoot, false, tick == 23 ? 29 : 5);
             Matrix leftHand = HandTransform(pose.Left, true, tick < 9 ? -28 : -12);
             DrawTape(draw, tick, leftHand);
             Limb(draw, Arm, matrix.Transform(P(-77, -5)), pose.Left, -35, (tick <= 6 || tick == 23) ? 8 : 19);
@@ -240,25 +307,25 @@ namespace Govori
 
         private static void DrawRecording(DrawingContext draw, int tick)
         {
-            int writingTick = Math.Min(tick, WritingFrames - 1);
-            int line = writingTick / FramesPerWrittenLine;
-            int beat = writingTick % FramesPerWrittenLine;
+            int line = Math.Min(tick / FramesPerWrittenLine, LinesPerPage - 1);
+            int beat = tick - line * FramesPerWrittenLine;
             bool lastLine = line == LinesPerPage - 1;
-            double progress = Math.Min(1, beat / 9.0);
-            double returnStroke = lastLine ? 0 : Ease(11, 14, beat);
-            int resetTick = Math.Max(0, tick - WritingFrames + 1);
-            double reset = Ease(4, 7, resetTick);
-            double lift = lastLine
-                ? 16 * Ease(1, 4, resetTick) * (1 - Ease(7, ResetFrames + 1, resetTick))
-                : 16 * Ease(9, 12, beat) * (1 - Ease(14, FramesPerWrittenLine, beat));
-            Point page = WritingPoint(line, progress);
-            if (reset > 0) page = Mix(page, WritingPoint(0, 0), reset);
-            else if (returnStroke > 0) page = Mix(page, WritingPoint(line + 1, 0), returnStroke);
+            double progress = Math.Min(1, beat / (double)StrokeFrames);
+            int returnFrames = lastLine ? PageReturnFrames : LineReturnFrames;
+            double turn = Math.Max(0, beat - StrokeFrames) / (double)returnFrames;
+            double travel = Ease(0, 1, turn);
+            double arc = Math.Sin(turn * Math.PI);
+            double lift = 15 * arc * arc;
+            Point page = Mix(WritingPoint(line, progress), WritingPoint((line + 1) % LinesPerPage, 0), travel);
             Point tip = page - new Vector(0, lift);
             Point writer = tip + new Vector(8, -18);
-            Point helper = P(132, 177);
+            Point helper = P(135, 177);
+            var grip = Matrix.Identity;
+            grip.Rotate(-4 + .35 * lift);
+            grip.Translate(writer.X, writer.Y);
+            var gripTransform = new MatrixTransform(grip);
             double sweep = (page.X - (WritingStartX - WritingWidth)) / WritingWidth;
-            double nod = 1.1 * Math.Sin(2 * Math.PI * tick / FramesPerWrittenLine);
+            double nod = 1.1 * Math.Sin(2 * Math.PI * LinesPerPage * tick / RecordingFrames);
             var body = Matrix.Identity;
             body.Scale(.91, .90);
             body.Rotate(-6 + 1.8 * sweep);
@@ -269,33 +336,52 @@ namespace Govori
             draw.DrawLine(Arm, P(116, 179), P(111, 225));
             draw.DrawLine(Arm, P(146, 181), P(160, 224));
             draw.DrawLine(Arm, P(114, 185), P(182, 185));
-            Point leftFoot = P(151, 221), rightFoot = P(211, 223);
-            draw.DrawGeometry(null, Leg, Curve(body.Transform(P(-43, 43)), P(111, 185), P(135, 205), leftFoot));
-            draw.DrawGeometry(null, Leg, Curve(body.Transform(P(39, 42)), P(186, 187), P(191, 209), rightFoot));
-            DrawShoe(draw, leftFoot, true, -10);
-            DrawShoe(draw, rightFoot, false, 6);
+            DrawLegAndShoe(draw, body.Transform(P(-43, 43)), P(111, 185), P(151, 221), true, -10);
+            DrawLegAndShoe(draw, body.Transform(P(39, 42)), P(186, 187), P(211, 223), false, 6);
 
             draw.DrawGeometry(Sole, Detail, DeskLegs);
             draw.DrawGeometry(DeskWood, Detail, DeskTop);
             draw.DrawGeometry(Sole, Detail, DeskFront);
             draw.DrawGeometry(null, Fine, DeskGrain);
 
-            draw.DrawGeometry(null, Arm, Curve(body.Transform(P(-78, -6)), P(85, 125), P(99, 163), helper));
-            draw.DrawGeometry(null, Arm, Curve(body.Transform(P(74, -8)), P(282, 122), P(274, 161), writer));
+            draw.DrawGeometry(null, Arm, Curve(body.Transform(P(-78, -6)), P(85, 125), P(97, 158), helper + new Vector(-13, -6)));
+            Point shoulder = body.Transform(P(88, 3));
             draw.PushTransform(new MatrixTransform(body));
             DrawBody(draw);
             body.Invert();
-            DrawWritingFace(draw, body.Transform(page), tick);
+            DrawWritingFace(draw, body.Transform(page), tick, progress, travel);
             draw.Pop();
 
-            DrawNotebook(draw, line, progress, 1 - reset);
-            DrawWritingHand(draw, helper, true, -25);
+            DrawNotebook(draw, line, progress, lastLine ? travel : 0);
+            Point wrist = grip.Transform(P(15, -4));
+            Point elbow = P(286, 149 - .25 * lift);
+            var sleeve = new StreamGeometry();
+            using (StreamGeometryContext linework = sleeve.Open())
+            {
+                linework.BeginFigure(shoulder, false, false);
+                linework.BezierTo(shoulder + new Vector(20, 3), elbow + new Vector(4, -18), elbow, true, true);
+                linework.BezierTo(elbow + new Vector(-4, 18), wrist + new Vector(22, 7), wrist, true, true);
+            }
+            draw.DrawGeometry(null, Arm, sleeve);
+            draw.PushTransform(new TranslateTransform(helper.X, helper.Y));
+            draw.DrawGeometry(Cream, Fine, RestCuff);
+            draw.DrawGeometry(Cream, Fine, RestingGlove);
+            draw.DrawGeometry(null, Fine, RestingFingers);
+            draw.Pop();
+
+            draw.PushTransform(gripTransform);
+            draw.DrawGeometry(Cream, Fine, WritingCuff);
+            draw.Pop();
             draw.PushTransform(new TranslateTransform(tip.X, tip.Y));
             draw.DrawGeometry(Lime, Fine, Pencil);
             draw.DrawGeometry(Ink, null, PencilPoint);
             draw.DrawGeometry(Pink, Fine, PencilEraser);
             draw.Pop();
-            DrawWritingHand(draw, writer, false, 14 - .9 * lift);
+            draw.PushTransform(gripTransform);
+            draw.DrawGeometry(Cream, Fine, WritingGlove);
+            draw.DrawGeometry(null, Fine, WritingFingers);
+
+            draw.Pop();
         }
 
         private static Point WritingPoint(int row, double progress)
@@ -304,13 +390,26 @@ namespace Govori
             return P(WritingStartX - WritingWidth * progress, 186.5 - 5.25 * row + .65 * Math.Sin(6 * Math.PI * progress));
         }
 
-        private static void DrawNotebook(DrawingContext draw, int line, double progress, double opacity)
+        private static void DrawNotebook(DrawingContext draw, int line, double progress, double turn)
         {
             draw.DrawGeometry(Cream, Detail, NotebookLeft);
             draw.DrawGeometry(Cream, Detail, NotebookRight);
-            if (opacity == 0) return;
-            draw.PushOpacity(opacity);
             DrawNotebookInk(draw, line, progress);
+            if (turn == 0) return;
+
+            double edge = 172 + 94 * turn;
+            var leaf = new StreamGeometry();
+            using (StreamGeometryContext page = leaf.Open())
+            {
+                page.BeginFigure(P(171, 163), true, true);
+                page.LineTo(P(edge - 3, 163), true, false);
+                page.QuadraticBezierTo(P(edge + 10, 177), P(edge, 198), true, false);
+                page.LineTo(P(171, 198), true, false);
+            }
+
+            draw.PushClip(NotebookRight);
+            draw.DrawGeometry(Cream, null, leaf);
+            draw.DrawGeometry(null, PageFold, Curve(P(edge - 3, 163), P(edge + 3, 170), P(edge + 6, 184), P(edge, 198)));
             draw.Pop();
         }
 
@@ -332,9 +431,9 @@ namespace Govori
             draw.DrawGeometry(null, Fine, ink);
         }
 
-        private static void DrawWritingFace(DrawingContext draw, Point page, int tick)
+        private static void DrawWritingFace(DrawingContext draw, Point page, int tick, double progress, double travel)
         {
-            int blink = Math.Abs(tick - (WritingFrames + 3));
+            int blink = Math.Abs(tick - (RecordingFrames - PageReturnFrames / 2));
             if (blink == 0) draw.DrawGeometry(null, Detail, WritingBlink);
             else
             {
@@ -342,18 +441,17 @@ namespace Govori
                 DrawWritingEye(draw, P(-24, -3), -7, page, eyeHeight);
                 DrawWritingEye(draw, P(17, -6), 1, page, eyeHeight);
             }
-            int beat = tick % FramesPerWrittenLine;
-            double thought = tick < WritingFrames ? Ease(6, 10, beat) : Math.Sin(Math.PI * Ease(WritingFrames, RecordingFrames, tick));
+            double thought = Ease(.55, 1, progress) * (1 - travel);
             draw.DrawGeometry(Ink, null, WritingLeftBrow);
             draw.PushTransform(new TranslateTransform(0, -2.1 * thought));
             draw.DrawGeometry(Ink, null, WritingRightBrow);
             draw.Pop();
-            DrawWritingMouth(draw, tick < WritingFrames ? beat : 0);
+            DrawWritingMouth(draw, progress);
         }
 
-        private static void DrawWritingMouth(DrawingContext draw, int beat)
+        private static void DrawWritingMouth(DrawingContext draw, double progress)
         {
-            double pressure = Ease(3, 8, beat) * (1 - Ease(9, 12, beat));
+            double pressure = Ease(.25, .73, progress) * (1 - Ease(.74, 1, progress));
             draw.DrawGeometry(null, Fine, Curve(P(-13 + 2 * pressure, 26.5),
                 P(-4, 26 + pressure), P(5, 29.5 - pressure), P(14 - pressure, 27 + pressure)));
         }
@@ -374,15 +472,6 @@ namespace Govori
             draw.Pop();
         }
 
-        private static void DrawWritingHand(DrawingContext draw, Point position, bool left, double angle)
-        {
-            Matrix hand = Matrix.Identity;
-            hand.Scale(left ? -.65 : .65, .65);
-            hand.Rotate(angle);
-            hand.Translate(position.X, position.Y);
-            DrawHand(draw, hand, Glove.Closed);
-        }
-
         private void DrawIdle(DrawingContext draw)
         {
             bool whistling = idleWhistle >= 0;
@@ -393,10 +482,11 @@ namespace Govori
             matrix.Translate(stance.Body.X, stance.Body.Y + 3.5 * dip);
 
             draw.DrawEllipse(Floor, null, P(195, 233), 113, 9);
-            IdleLeg(draw, matrix.Transform(P(-43, 44)), stance.LeftFoot, -1, dip);
-            IdleLeg(draw, matrix.Transform(P(43, 41)), stance.RightFoot, 1, dip);
-            DrawShoe(draw, stance.LeftFoot, true, -6);
-            DrawShoe(draw, stance.RightFoot, false, 5);
+            Point leftHip = matrix.Transform(P(-43, 44));
+            Point rightHip = matrix.Transform(P(43, 41));
+            double bend = 8 - 5 * dip;
+            DrawLegAndShoe(draw, leftHip, leftHip + new Vector(bend, 25), stance.LeftFoot, true, -6);
+            DrawLegAndShoe(draw, rightHip, rightHip + new Vector(-bend, 25), stance.RightFoot, false, 5);
 
             draw.PushTransform(new MatrixTransform(matrix));
             DrawHipArm(draw, -1, 35);
@@ -409,9 +499,14 @@ namespace Govori
 
             if (whistling)
             {
-                double phase = (idleWhistle / 1.35) % 1;
-                FloatNote(draw, FirstNote, P(311, 103), phase);
-                FloatNote(draw, SecondNote, P(341, 86), (phase + .5) % 1);
+                Point lips = matrix.Transform(P(17, 26));
+                double beat = idleWhistle % WhistlePhrase;
+                foreach (WhistleCue cue in WhistleCues)
+                {
+                    double age = beat - cue.Start;
+                    if (age < 0 && idleWhistle >= WhistlePhrase) age += WhistlePhrase;
+                    if (age >= 0 && age < cue.Lifetime) FloatNote(draw, lips, cue, age / cue.Lifetime);
+                }
             }
         }
 
@@ -429,17 +524,16 @@ namespace Govori
             draw.Pop();
         }
 
-        private static void IdleLeg(DrawingContext draw, Point hip, Point foot, int side, double dip)
+        private static void FloatNote(DrawingContext draw, Point origin, WhistleCue cue, double phase)
         {
-            draw.DrawGeometry(null, Leg, Curve(hip, P(hip.X - side * (8 - 5 * dip), hip.Y + 25),
-                P(foot.X + side * (13 + 3 * dip), foot.Y - 24), foot));
-        }
-
-        private static void FloatNote(DrawingContext draw, Geometry note, Point origin, double phase)
-        {
+            double size = cue.Size * (.64 + .36 * phase);
+            double rise = cue.Rise * phase + 3 * Math.Sin(phase * 2 * Math.PI);
+            var motion = Matrix.Identity;
+            motion.Scale(size, size);
+            motion.Translate(origin.X + cue.Distance * phase, origin.Y - rise - 14 * size);
             draw.PushOpacity(Math.Sin(Math.PI * phase));
-            draw.PushTransform(new TranslateTransform(origin.X + 13 * phase, origin.Y - 16 * phase));
-            draw.DrawGeometry(Ink, null, note);
+            draw.PushTransform(new MatrixTransform(motion));
+            draw.DrawGeometry(Ink, null, cue.Shape);
             draw.Pop();
             draw.Pop();
         }
@@ -461,17 +555,28 @@ namespace Govori
         private static double Mix(double a, double b, double t) { return a + (b - a) * t; }
         private static Point Mix(Point a, Point b, double t) { return P(Mix(a.X, b.X, t), Mix(a.Y, b.Y, t)); }
 
+        private static Drawing MakeBackdrop()
+        {
+            var image = new DrawingGroup();
+            using (DrawingContext draw = image.Open())
+            {
+                draw.DrawEllipse(Disc, Detail, P(195, 122), 111, 104);
+                for (int i = 0; i < 24; i++)
+                {
+                    double angle = .262 * i;
+                    double x = Math.Cos(angle), y = Math.Sin(angle);
+                    draw.DrawLine(Rays, P(195 + x * 105, 122 + y * 98), P(195 + x * 98, 122 + y * 91));
+                }
+                draw.DrawGeometry(Lime, Detail, Path("M41,43 L47,57 L63,60 L51,70 L53,86 L39,78 L25,85 L28,70 L17,60 L32,58 Z"));
+                draw.DrawGeometry(Cream, Fine, Path("M336,185 L341,197 L353,201 L341,206 L337,218 L331,206 L319,201 L331,197 Z"));
+            }
+            image.Freeze();
+            return image;
+        }
+
         private static void Background(DrawingContext draw, int tick)
         {
-            draw.DrawEllipse(Disc, Detail, P(195, 122), 111, 104);
-            for (int i = 0; i < 24; i++)
-            {
-                double angle = .262 * i;
-                double x = Math.Cos(angle), y = Math.Sin(angle);
-                draw.DrawLine(Rays, P(195 + x * 105, 122 + y * 98), P(195 + x * 98, 122 + y * 91));
-            }
-            draw.DrawGeometry(Lime, Detail, Path("M41,43 L47,57 L63,60 L51,70 L53,86 L39,78 L25,85 L28,70 L17,60 L32,58 Z"));
-            draw.DrawGeometry(Cream, Fine, Path("M336,185 L341,197 L353,201 L341,206 L337,218 L331,206 L319,201 L331,197 Z"));
+            draw.DrawDrawing(StageBackdrop);
             if (tick >= 0 && tick < 9)
             {
                 double x = tick < 4 ? 10 : 17;
@@ -488,16 +593,28 @@ namespace Govori
                 P(middle.X + bow * .7, end.Y + sag), end));
         }
 
-        private static void DrawShoe(DrawingContext draw, Point foot, bool left, double angle)
+        private static void DrawLegAndShoe(DrawingContext draw, Point hip, Point bend, Point foot, bool left, double angle)
         {
             var matrix = Matrix.Identity;
             if (left) matrix.Scale(-1, 1);
             matrix.Rotate(angle);
             matrix.Translate(foot.X, foot.Y - 5);
-            draw.PushTransform(new MatrixTransform(matrix));
+            var shoe = new MatrixTransform(matrix);
+            draw.PushTransform(shoe);
             draw.DrawGeometry(Sole, Detail, Shoe);
+            draw.DrawGeometry(ShoeToeColor, null, ShoeToe);
+            draw.DrawGeometry(null, Fine, ShoeToeSeam);
             draw.DrawGeometry(Cream, Fine, ShoeBottom);
-            draw.DrawGeometry(null, Fine, ShoeMarks);
+            draw.DrawGeometry(Sole, Fine, ShoeCollar);
+            draw.DrawGeometry(Ink, null, ShoeOpening);
+            draw.Pop();
+
+            Point ankle = matrix.Transform(P(-2, -13));
+            draw.DrawGeometry(null, Leg, Curve(hip, bend, matrix.Transform(P(-2, -29)), ankle));
+
+            draw.PushTransform(shoe);
+            draw.DrawGeometry(Sole, null, ShoeFrontRim);
+            draw.DrawGeometry(null, Fine, ShoeFrontEdge);
             draw.Pop();
         }
 

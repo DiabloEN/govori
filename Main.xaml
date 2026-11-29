@@ -43,6 +43,50 @@
             <Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="0"/><Setter Property="Width" Value="44"/>
             <Setter Property="FontSize" Value="18"/>
         </Style>
+        <Style x:Key="RecordingInputMenu" TargetType="ContextMenu">
+            <Setter Property="MinWidth" Value="312"/>
+            <Setter Property="MaxWidth" Value="456"/>
+            <Setter Property="HasDropShadow" Value="False"/>
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu">
+                <Grid>
+                    <Border Background="{StaticResource Ink}" Margin="4,4,0,0" IsHitTestVisible="False" />
+                    <Border Background="{StaticResource Paper}" BorderBrush="{StaticResource Ink}" BorderThickness="2" Margin="0,0,4,4" Padding="4">
+                        <ScrollViewer MaxHeight="320" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                            <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" />
+                        </ScrollViewer>
+                    </Border>
+                </Grid>
+            </ControlTemplate></Setter.Value></Setter>
+        </Style>
+        <Style x:Key="RecordingInputMenuItem" TargetType="MenuItem">
+            <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+            <Setter Property="FontFamily" Value="Segoe UI"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
+                <Border x:Name="InputRow" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" MinHeight="34" Padding="7,6">
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <Border x:Name="InputCheck" Width="18" Height="18" Visibility="Hidden" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                Background="{StaticResource Lime}" BorderBrush="{StaticResource Ink}" BorderThickness="1">
+                            <Path Data="M1,5 L4,8 L10,1" Width="10" Height="8" Stretch="Uniform" Stroke="{StaticResource Ink}" StrokeThickness="1.6"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                        </Border>
+                        <TextBlock Grid.Column="1" Text="{Binding Header, RelativeSource={RelativeSource TemplatedParent}}" TextWrapping="Wrap"
+                                   Foreground="{TemplateBinding Foreground}" VerticalAlignment="Center" />
+                    </Grid>
+                </Border>
+                <ControlTemplate.Triggers>
+                    <Trigger Property="IsChecked" Value="True"><Setter TargetName="InputCheck" Property="Visibility" Value="Visible" /></Trigger>
+                    <Trigger Property="IsHighlighted" Value="True">
+                        <Setter TargetName="InputRow" Property="Background" Value="#E6D9FF" />
+                        <Setter TargetName="InputRow" Property="BorderBrush" Value="{StaticResource Ink}" />
+                    </Trigger>
+                    <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{StaticResource Muted}" /></Trigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate></Setter.Value></Setter>
+        </Style>
         <Style x:Key="Mode" TargetType="RadioButton">
             <Setter Property="Background" Value="{StaticResource Paper}"/><Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Cursor" Value="Hand"/><Setter Property="Padding" Value="12,7"/>
@@ -56,6 +100,60 @@
                 </ControlTemplate.Triggers>
             </ControlTemplate></Setter.Value></Setter>
         </Style>
+        <Style x:Key="PlaybackSlider" TargetType="Slider">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Slider">
+                <Grid x:Name="TimelineFace" Background="Transparent">
+                    <Border Height="9" Margin="7,0" Background="#FFF9EC" BorderBrush="{StaticResource Ink}" BorderThickness="1" />
+                    <Track x:Name="PART_Track">
+                        <Track.DecreaseRepeatButton>
+                            <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
+                                <RepeatButton.Template><ControlTemplate TargetType="RepeatButton">
+                                    <Grid Background="Transparent">
+                                        <Border Height="7" Margin="8,0,0,0" Background="{StaticResource Lime}" />
+                                    </Grid>
+                                </ControlTemplate></RepeatButton.Template>
+                            </RepeatButton>
+                        </Track.DecreaseRepeatButton>
+                        <Track.IncreaseRepeatButton>
+                            <RepeatButton Command="Slider.IncreaseLarge" Focusable="False">
+                                <RepeatButton.Template><ControlTemplate TargetType="RepeatButton">
+                                    <Border Background="Transparent" />
+                                </ControlTemplate></RepeatButton.Template>
+                            </RepeatButton>
+                        </Track.IncreaseRepeatButton>
+                        <Track.Thumb>
+                            <Thumb Width="14" Height="18" Cursor="Hand">
+                                <Thumb.Template><ControlTemplate TargetType="Thumb">
+                                    <Border Background="{StaticResource Lime}" BorderBrush="{StaticResource Ink}" BorderThickness="2" />
+                                </ControlTemplate></Thumb.Template>
+                            </Thumb>
+                        </Track.Thumb>
+                    </Track>
+                </Grid>
+                <ControlTemplate.Triggers>
+                    <Trigger Property="IsEnabled" Value="False"><Setter TargetName="TimelineFace" Property="Opacity" Value="0.5" /></Trigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate></Setter.Value></Setter>
+        </Style>
+        <DataTemplate x:Key="InlinePlayback">
+            <Grid Margin="5,0,9,0" VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <Button x:Name="PlaybackToggle" Width="29" Height="27" Margin="0,0,4,0" Padding="0"
+                            Style="{StaticResource Button}" Background="{StaticResource Lime}" />
+                    <Slider x:Name="PlaybackTimeline" Height="26" Grid.Column="1" Margin="0,0,12,0" Maximum="1" SmallChange="5" LargeChange="30"
+                            IsEnabled="False" IsMoveToPointEnabled="True" Style="{StaticResource PlaybackSlider}"
+                            AutomationProperties.Name="{DynamicResource 'Позиция воспроизведения'}" />
+                    <TextBlock x:Name="PlaybackTimes" Grid.Column="2" Style="{StaticResource Mono}" VerticalAlignment="Center" />
+                    <Popup x:Name="PlaybackPreview" PlacementTarget="{Binding ElementName=PlaybackTimeline}" Placement="Relative" VerticalOffset="-24"
+                           AllowsTransparency="True" IsHitTestVisible="False">
+                        <Border x:Name="PlaybackPreviewBadge" Width="78" Height="24" Background="{StaticResource Ink}">
+                            <TextBlock x:Name="PlaybackPreviewTime" Style="{StaticResource Mono}" Foreground="{StaticResource Paper}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                    </Popup>
+            </Grid>
+        </DataTemplate>
         <Style TargetType="ListBoxItem">
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="12,8"/>
             <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
@@ -103,8 +201,25 @@
                             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                             <StackPanel Margin="0,0,0,10">
                                 <DockPanel LastChildFill="True">
-                                    <Button x:Name="RecordButton" DockPanel.Dock="Right" Style="{StaticResource Button}" Background="#FFC2DD"
-                                            Padding="9,3" Margin="8,0,0,2" Content="{DynamicResource '●  Записать звук'}" />
+                                    <StackPanel x:Name="RecordControls" DockPanel.Dock="Right" Orientation="Horizontal" Margin="8,0,0,2">
+                                        <Button x:Name="RecordingInputButton" Style="{StaticResource Button}" Padding="7,3" Margin="0,0,5,0"
+                                                Content="{DynamicResource 'Микрофон ▾'}">
+                                            <Button.ContextMenu>
+                                                <ContextMenu Style="{StaticResource RecordingInputMenu}" Placement="Bottom" VerticalOffset="3">
+                                                    <ContextMenu.Resources>
+                                                        <Style TargetType="MenuItem" BasedOn="{StaticResource RecordingInputMenuItem}" />
+                                                        <Style TargetType="Separator">
+                                                            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Separator">
+                                                                <Border Height="1" Background="{StaticResource Ink}" Margin="7,4" />
+                                                            </ControlTemplate></Setter.Value></Setter>
+                                                        </Style>
+                                                    </ContextMenu.Resources>
+                                                </ContextMenu>
+                                            </Button.ContextMenu>
+                                        </Button>
+                                        <Button x:Name="RecordButton" Style="{StaticResource Button}" Background="#FFC2DD"
+                                                Padding="9,3" Content="{DynamicResource '●  Записать звук'}" />
+                                    </StackPanel>
                                     <TextBlock Text="{DynamicResource 'АУДИО И ВИДЕО В ТЕКСТ'}" Style="{StaticResource Mono}"
                                                Foreground="{StaticResource Muted}" Margin="2,1,0,0" VerticalAlignment="Center" />
                                 </DockPanel>
@@ -137,10 +252,13 @@
                                     <TextBlock x:Name="RecordingTime" Text="00:00" FontFamily="Consolas" FontSize="36"
                                                FontWeight="Bold" HorizontalAlignment="Center" Margin="0,0,0,4"
                                                AutomationProperties.Name="{DynamicResource 'Длительность записи'}" />
-                                    <Button x:Name="StopRecordingButton" Style="{StaticResource Button}"
-                                            Background="{StaticResource Ink}" Foreground="{StaticResource Paper}"
-                                            FontSize="16" MinWidth="220" Padding="14,6"
-                                            Content="{DynamicResource '■  Остановить запись'}" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                        <Button x:Name="PauseRecordingButton" Style="{StaticResource Button}" FontSize="16"
+                                                MinWidth="142" Padding="12,6" Margin="0,0,8,0" />
+                                        <Button x:Name="StopRecordingButton" Style="{StaticResource Button}"
+                                                Background="{StaticResource Ink}" Foreground="{StaticResource Paper}"
+                                                FontSize="16" Padding="12,6" Content="{DynamicResource '■  Остановить запись'}" />
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
                         </Grid>
@@ -190,32 +308,97 @@
                 </Border>
                 <Border Grid.Row="2" BorderBrush="{StaticResource Ink}" BorderThickness="2" Background="{StaticResource Paper}">
                     <Grid>
-                        <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/><RowDefinition Height="49"/></Grid.RowDefinitions>
+                        <Grid.RowDefinitions><RowDefinition Height="42"/><RowDefinition Height="*"/><RowDefinition Height="49"/></Grid.RowDefinitions>
                         <Border BorderBrush="{StaticResource Ink}" BorderThickness="0,0,0,2" Background="#EDE5D3">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="9,0">
-                                <RadioButton x:Name="QueueTab" Style="{StaticResource Mode}" GroupName="Views" IsChecked="True" Content="{DynamicResource 'Очередь  0'}" />
-                                <RadioButton x:Name="DoneTab" Style="{StaticResource Mode}" GroupName="Views" Margin="5,0,0,0" Content="{DynamicResource 'Готовые  0'}" />
-                                <RadioButton x:Name="RecordingsTab" Style="{StaticResource Mode}" GroupName="Views" Margin="5,0,0,0" Content="{DynamicResource 'Записи  {0}'}" />
-                            </StackPanel>
+                            <TextBlock x:Name="LibraryTitle" Style="{StaticResource Mono}" Margin="12,0" VerticalAlignment="Center" />
                         </Border>
                         <ListBox x:Name="JobsList" Grid.Row="1" BorderThickness="0" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="{DynamicResource 'Задания'}">
                             <ListBox.ItemTemplate><DataTemplate>
-                                <Grid>
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="200"/><ColumnDefinition Width="38"/></Grid.ColumnDefinitions>
-                                    <Border Width="24" Height="24" BorderBrush="#181715" BorderThickness="1" HorizontalAlignment="Left">
+                                <StackPanel>
+                                <Grid MinHeight="33">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="34"/><ColumnDefinition Width="150"/><ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="150"/><ColumnDefinition Width="38"/><ColumnDefinition Width="38"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="24" Height="24" BorderBrush="#181715" BorderThickness="1" HorizontalAlignment="Left" VerticalAlignment="Center">
                                         <Border.Style>
                                             <Style TargetType="Border">
                                                 <Setter Property="Background" Value="{StaticResource Lime}" />
-                                                <Style.Triggers><DataTrigger Binding="{Binding FromMicrophone}" Value="True">
+                                                <Style.Triggers><DataTrigger Binding="{Binding IsLiveCapture}" Value="True">
                                                     <Setter Property="Background" Value="#FFC2DD"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding AudioRemoved}" Value="True">
+                                                    <Setter Property="Background" Value="#EDE5D3"/>
+                                                    <Setter Property="Opacity" Value="0.45"/>
                                                 </DataTrigger></Style.Triggers>
                                             </Style>
                                         </Border.Style>
-                                        <TextBlock Text="{Binding Marker}" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        <Grid>
+                                            <Path Width="14" Height="14" Stretch="Uniform" Stroke="{StaticResource Ink}" StrokeThickness="1.65"
+                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                  Data="M1,6 V8 M4,4 V10 M7,1 V13 M10,3 V11 M13,6 V8">
+                                                <Path.Style><Style TargetType="Path"><Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsLiveCapture}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                                </Style.Triggers></Style></Path.Style>
+                                            </Path>
+                                            <Ellipse Width="8" Height="8" Fill="#B92850">
+                                                <Ellipse.Style><Style TargetType="Ellipse">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Style.Triggers><DataTrigger Binding="{Binding IsLiveCapture}" Value="True">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                    </DataTrigger></Style.Triggers>
+                                                </Style></Ellipse.Style>
+                                            </Ellipse>
+                                        </Grid>
                                     </Border>
-                                    <TextBlock Grid.Column="1" Text="{Binding Name}" ToolTip="{Binding Path}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                    <TextBlock Grid.Column="2" Text="{Binding Label}" ToolTip="{Binding Error}" Foreground="{StaticResource Muted}" Margin="8,0,0,0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" HorizontalAlignment="Right"/>
-                                    <Button Grid.Column="3" Tag="TrashJob" Margin="8,0,0,0" Padding="4,2" Background="Transparent"
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
+                                        <StackPanel.Style>
+                                            <Style TargetType="StackPanel">
+                                                <Setter Property="Grid.ColumnSpan" Value="1"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Player}" Value="{x:Null}"><Setter Property="Grid.ColumnSpan" Value="2"/></DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </StackPanel.Style>
+                                        <TextBlock Text="{Binding DisplayName}" ToolTip="{Binding Path}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding RecordingDate}" Foreground="{StaticResource Muted}" FontSize="11">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock"><Style.Triggers>
+                                                    <DataTrigger Binding="{Binding RecordingDate}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                                </Style.Triggers></Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="3" Text="{Binding Label}" ToolTip="{Binding Error}" Foreground="{StaticResource Muted}" Margin="8,0,0,0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                        <TextBlock.Style><Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Player}" Value="{x:Null}"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                                            </Style.Triggers>
+                                        </Style></TextBlock.Style>
+                                    </TextBlock>
+                                    <Button Grid.Column="4" Tag="PlayRecording" Width="30" Margin="8,0,0,0" Padding="4,2" VerticalAlignment="Center">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource Button}">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Setter Property="BorderThickness" Value="1"/>
+                                                <Setter Property="Content" Value="×"/>
+                                                <Setter Property="ToolTip" Value="{DynamicResource 'Закрыть плеер'}"/>
+                                                <Setter Property="AutomationProperties.Name" Value="{DynamicResource 'Закрыть плеер'}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding CanPlay}" Value="True">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding Player}" Value="{x:Null}">
+                                                        <Setter Property="Content" Value="▶"/>
+                                                        <Setter Property="ToolTip" Value="{DynamicResource 'Воспроизвести запись'}"/>
+                                                        <Setter Property="AutomationProperties.Name" Value="{DynamicResource 'Воспроизвести запись'}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                    <Button Grid.Column="5" Tag="TrashJob" Margin="8,0,0,0" Padding="4,2" VerticalAlignment="Center" Background="Transparent"
                                             ToolTip="{DynamicResource 'Удалить этот пункт'}" AutomationProperties.Name="{DynamicResource 'Удалить этот пункт'}">
                                         <Path Width="15" Height="15" Stretch="Uniform" Stroke="{StaticResource Ink}" StrokeThickness="1.6"
                                               StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
@@ -225,6 +408,9 @@
                                                 <Setter Property="BorderThickness" Value="1"/>
                                                 <Setter Property="IsEnabled" Value="False"/>
                                                 <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding AudioRemoved}" Value="True">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                    </DataTrigger>
                                                     <MultiDataTrigger>
                                                         <MultiDataTrigger.Conditions>
                                                             <Condition Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True"/>
@@ -236,7 +422,60 @@
                                             </Style>
                                         </Button.Style>
                                     </Button>
+                                    <ContentControl Grid.Column="2" Grid.ColumnSpan="2" Content="{Binding Player}" Focusable="False"
+                                                    VerticalAlignment="Center" HorizontalContentAlignment="Stretch">
+                                        <ContentControl.Style>
+                                            <Style TargetType="ContentControl"><Style.Triggers>
+                                                <DataTrigger Binding="{Binding Player}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                            </Style.Triggers></Style>
+                                        </ContentControl.Style>
+                                    </ContentControl>
                                 </Grid>
+                                <Grid>
+                                    <Grid.Style><Style TargetType="Grid"><Style.Triggers>
+                                        <DataTrigger Binding="{Binding Transcripts.Length}" Value="0"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                    </Style.Triggers></Style></Grid.Style>
+                                    <Border x:Name="TranscriptBranch" Width="1" Margin="12,-4,0,17" HorizontalAlignment="Left"
+                                            Background="#928875" IsHitTestVisible="False"/>
+                                    <ItemsControl ItemsSource="{Binding Transcripts}">
+                                    <ItemsControl.ItemTemplate><DataTemplate>
+                                        <Grid Height="34" Margin="12,0,0,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="38"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Border Height="1" Margin="0,0,3,0" Background="#928875" VerticalAlignment="Center"
+                                                    IsHitTestVisible="False"/>
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Button Tag="OpenTranscript" HorizontalAlignment="Left" VerticalAlignment="Center" Padding="4,2"
+                                                        Style="{StaticResource Button}" Background="#E6D9FF" BorderThickness="1"
+                                                        AutomationProperties.Name="{DynamicResource 'Открыть текст'}" ToolTip="{DynamicResource 'Открыть текст'}">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Path Data="M2,1 H9 L13,5 V15 H2 Z M9,1 V5 H13 M5,8 H10 M5,11 H10" Width="12" Height="14"
+                                                              Stretch="Uniform" Stroke="{StaticResource Ink}" StrokeThickness="1.5" StrokeLineJoin="Round" Margin="0,0,6,0" />
+                                                        <TextBlock Text="{DynamicResource 'Расшифровка'}" VerticalAlignment="Center" FontSize="12" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <TextBlock Text="{Binding TranscriptDetail}" Foreground="{StaticResource Muted}" FontSize="12"
+                                                           Margin="10,0,0,0" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                            <Button Grid.Column="2" Tag="DeleteTranscript" Margin="8,0,0,0" Padding="4,2" VerticalAlignment="Center"
+                                                    ToolTip="{DynamicResource 'Удалить текст'}" AutomationProperties.Name="{DynamicResource 'Удалить текст'}">
+                                                <Button.Style>
+                                                    <Style TargetType="Button" BasedOn="{StaticResource Button}">
+                                                        <Setter Property="Background" Value="Transparent"/>
+                                                        <Setter Property="BorderThickness" Value="1"/>
+                                                        <Setter Property="IsEnabled" Value="{Binding Tag, RelativeSource={RelativeSource AncestorType=ListBox}}"/>
+                                                    </Style>
+                                                </Button.Style>
+                                                <Path Width="15" Height="15" Stretch="Uniform" Stroke="{StaticResource Ink}" StrokeThickness="1.6"
+                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                                      Data="M2,4 H15 M6,4 V2 H11 V4 M4,5 L5,15 H12 L13,5 M7,7 V12 M10,7 V12" />
+                                            </Button>
+                                        </Grid>
+                                    </DataTemplate></ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Grid>
+                                </StackPanel>
                             </DataTemplate></ListBox.ItemTemplate>
                         </ListBox>
                         <StackPanel x:Name="EmptyState" Grid.Row="1" IsHitTestVisible="False" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8">
@@ -246,15 +485,8 @@
                         <Border Grid.Row="2" Background="#F1EBDB" BorderBrush="{StaticResource Ink}" BorderThickness="0,2,0,0">
                             <Grid Margin="9,0">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                <StackPanel x:Name="QueueActions" Orientation="Horizontal" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Button x:Name="ErrorButton" Style="{StaticResource Button}" Content="{DynamicResource 'Что случилось?'}" Visibility="Collapsed"/>
-                                </StackPanel>
-                                <StackPanel x:Name="DoneActions" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
-                                    <Button x:Name="ViewButton" Style="{StaticResource Button}" Content="{DynamicResource 'Открыть текст'}"/>
-                                    <Button x:Name="SaveButton" Style="{StaticResource Button}" Content="{DynamicResource 'Сохранить TXT'}" Margin="6,0,0,0"/>
-                                </StackPanel>
-                                <StackPanel x:Name="RecordingActions" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
-                                    <Button x:Name="SaveRecordingButton" Style="{StaticResource Button}" Content="{DynamicResource 'Сохранить WAV'}"/>
                                 </StackPanel>
                                 <Button x:Name="RunButton" Grid.Column="1" Style="{StaticResource Button}" Background="{StaticResource Lime}"
                                         Content="{DynamicResource '▶  Распознать очередь'}" MinWidth="174" VerticalAlignment="Center" Margin="7,0,0,0" />

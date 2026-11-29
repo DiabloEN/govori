@@ -14,6 +14,7 @@ using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
@@ -24,7 +25,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("ГОВОРИ!")]
 [assembly: AssemblyDescription("Расшифровка аудио и видео")]
-[assembly: AssemblyFileVersion("1.5.3.0")]
+[assembly: AssemblyFileVersion("1.6.6.0")]
 
 namespace Govori
 {
@@ -32,14 +33,34 @@ namespace Govori
     {
         private UiMessage label;
         private string error;
+        private bool playing;
+        private Job[] transcripts = new Job[0];
+        private FrameworkElement player;
         public string Id { get; set; }
         public string Name { get; set; }
         public string Path { get; set; }
+        public string SourceId { get; set; }
         public string Model { get; set; }
         public decimal? Cost { get; set; }
         public bool FromMicrophone { get; set; }
+        public bool? NoSpeech { get; set; }
         [ScriptIgnore] public bool IsLiveCapture { get; set; }
-        [ScriptIgnore] public string Marker { get { return FromMicrophone ? "●" : "≋"; } }
+        [ScriptIgnore] public bool IsSavedRecording { get; internal set; }
+        [ScriptIgnore] public bool IsPlaying { get { return playing; } internal set { playing = value; Changed("IsPlaying"); } }
+        [ScriptIgnore] public DateTime? RecordedAt { get; internal set; }
+        [ScriptIgnore] public int RecordingNumber { get; internal set; }
+        [ScriptIgnore] public bool AudioRemoved { get; internal set; }
+        [ScriptIgnore] public string DisplayName { get { return RecordingNumber > 0 ? "REC " + RecordingNumber.ToString("D2", CultureInfo.InvariantCulture) : Name; } }
+        [ScriptIgnore] public string RecordingDate { get { return RecordedAt.HasValue ? RecordedAt.Value.ToString("dd.MM.yy · HH:mm", CultureInfo.InvariantCulture) : null; } }
+        [ScriptIgnore] public bool CanPlay { get { return !IsLiveCapture && !AudioRemoved && !String.IsNullOrEmpty(Path) && File.Exists(Path); } }
+        [ScriptIgnore] public bool HasTranscript { get { return transcripts.Length > 0; } }
+        [ScriptIgnore] public Job[] Transcripts { get { return transcripts; } internal set { transcripts = value; Changed("Transcripts"); } }
+        [ScriptIgnore] public string TranscriptDetail
+        {
+            get { return (Model ?? "") + (Cost.HasValue ? " · ≈ " + Desktop.CostLabel(Cost.Value) : ""); }
+        }
+        [ScriptIgnore] public FrameworkElement Player { get { return player; } internal set { player = value; Changed("Player"); } }
+        internal void MediaChanged() { Changed("CanPlay"); Changed("Path"); Changed("AudioRemoved"); }
         public string Label { get { return label == null ? null : label.ToString(); } set { SetLabel(value); } }
         public string Error { get { return Diagnostic.Display(error); } set { error = value; Changed("Error"); } }
         internal string RawError { get { return error; } }
@@ -81,6 +102,12 @@ namespace Govori
         }
     }
 
+    internal sealed class LibrarySettings
+    {
+        public Dictionary<string, int> Numbers { get; set; }
+        public string[] RemovedAudio { get; set; }
+    }
+
     internal sealed class Desktop
     {
         private static readonly Encoding Utf8 = new UTF8Encoding(false);
@@ -93,17 +120,34 @@ namespace Govori
         private readonly ObservableCollection<Job> queue = new ObservableCollection<Job>();
         private readonly ObservableCollection<Job> history = new ObservableCollection<Job>();
         private readonly ObservableCollection<Job> recordings = new ObservableCollection<Job>();
+        private readonly ObservableCollection<Job> items = new ObservableCollection<Job>();
+        private readonly Dictionary<string, int> recordingNumbers = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> removedAudio = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private int nextRecordingNumber = 1;
+        private bool librarySettingsReadable = true;
+        private readonly FrameworkElement playbackPanel;
         private readonly JavaScriptSerializer json = new JavaScriptSerializer();
         private readonly string data;
         private readonly List<Rectangle> bars = new List<Rectangle>();
         private readonly Stopwatch motionTime = new Stopwatch();
-        private readonly DispatcherTimer animation;
+        private readonly DispatcherTimer recordingAnimation;
+        private bool renderingTranscription;
+        private int transcriptionFrame;
         private readonly DispatcherTimer recordTimer;
+        private readonly DispatcherTimer playbackTimer;
         private readonly Stopwatch recordClock = new Stopwatch();
         private readonly IdleMascot idleMascot;
         private readonly CassetteFilm film = new CassetteFilm();
         private CancellationTokenSource stop;
         private MicrophoneRecording microphone;
+        private RecordingInput recordingInput;
+        private string defaultRecordingInputName;
+        private Job recordingJob;
+        private MediaPlayer recordingPlayer;
+        private Job playingRecording;
+        private TimeSpan playbackDuration;
+        private bool updatingPlaybackTimeline, draggingPlaybackTimeline;
+        private bool recordingPaused, changingRecordingPause;
         private bool stoppingRecording, closeAfterRecording;
         private CloudModel[] models = new CloudModel[0];
         private bool closing;
@@ -117,6 +161,7 @@ namespace Govori
         private string cloudDiagnostic;
         private GpuInfo gpu;
         private Task<GpuInfo> gpuTask;
+        private string librarySettingsPath { get { return Path.Combine(data, "recording-library.json"); } }
         private string historyPath { get { return Path.Combine(data, "history"); } }
         private string queuePath { get { return Path.Combine(data, "queue"); } }
         private string recordingsPath { get { return Path.Combine(data, "recordings"); } }
@@ -145,10 +190,35 @@ namespace Govori
                 Get<Canvas>("Wave").Children.Add(bar);
                 bars.Add(bar);
             }
-            animation = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(42) };
-            animation.Tick += (s, e) => Animate();
+            recordingAnimation = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(42) };
+            recordingAnimation.Tick += (s, e) =>
+            {
+                if (recordClock.IsRunning)
+                    film.SetRecordingFrame((int)(recordClock.Elapsed.TotalSeconds * CassetteFilm.Fps));
+            };
             recordTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
             recordTimer.Tick += (s, e) => RefreshRecordingTime();
+            playbackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+            playbackTimer.Tick += (s, e) => RefreshPlaybackPosition();
+            playbackPanel = (FrameworkElement)((DataTemplate)Window.Resources["InlinePlayback"]).LoadContent();
+            var playbackTimeline = Playback<Slider>("PlaybackTimeline");
+            playbackTimeline.ValueChanged += (s, e) =>
+            {
+                if (updatingPlaybackTimeline || playbackDuration == TimeSpan.Zero) return;
+                if (draggingPlaybackTimeline) SetPlaybackTimes(TimeSpan.FromSeconds(e.NewValue));
+                else SeekRecordingPlayback(e.NewValue);
+            };
+            playbackTimeline.AddHandler(Thumb.DragStartedEvent, new DragStartedEventHandler((s, e) => draggingPlaybackTimeline = true));
+            playbackTimeline.AddHandler(Thumb.DragCompletedEvent, new DragCompletedEventHandler((s, e) =>
+            {
+                draggingPlaybackTimeline = false;
+                if (e.Canceled) RefreshPlaybackPosition();
+                else SeekRecordingPlayback(playbackTimeline.Value);
+            }));
+            playbackTimeline.MouseEnter += (s, e) => ShowPlaybackPreview(playbackTimeline, e.GetPosition(playbackTimeline));
+            playbackTimeline.PreviewMouseMove += (s, e) => ShowPlaybackPreview(playbackTimeline, e.GetPosition(playbackTimeline));
+            playbackTimeline.MouseLeave += (s, e) => Playback<Popup>("PlaybackPreview").IsOpen = false;
+            Window.Deactivated += (s, e) => Playback<Popup>("PlaybackPreview").IsOpen = false;
 
             var languageMenu = Get<Button>("UiLanguageButton");
             languageMenu.Click += (s, e) =>
@@ -175,26 +245,35 @@ namespace Govori
             Window.DragLeave += (s, e) => BrushDrop(false);
             Window.PreviewDrop += OnDrop;
             Window.Closing += OnClose;
-            Get<RadioButton>("QueueTab").Checked += (s, e) => RefreshList();
-            Get<RadioButton>("DoneTab").Checked += (s, e) => RefreshList();
-            Get<RadioButton>("RecordingsTab").Checked += (s, e) => RefreshList();
+            Window.StateChanged += (s, e) =>
+            {
+                UpdateTranscriptionRendering();
+                if (Window.WindowState == WindowState.Minimized) idleMascot.Pause();
+                else if (microphone == null && stop == null) ResumeIdle();
+            };
             Get<RadioButton>("GpuMode").Checked += (s, e) => RefreshMode();
             Get<RadioButton>("ApiMode").Checked += async (s, e) => { RefreshMode(); if (!cloudLoaded) await ReloadModels(false); };
             Get<Button>("GpuSetup").Click += async (s, e) => ShowGpu(await EnsureGpu());
             Window.Loaded += async (s, e) => { ResumeIdle(); await EnsureGpu(); };
             Get<ComboBox>("ApiModels").SelectionChanged += (s, e) => Refresh();
             Get<ListBox>("JobsList").SelectionChanged += (s, e) => Refresh();
-            Get<ListBox>("JobsList").MouseDoubleClick += (s, e) => { if (IsDone && HasText(Selected)) ViewText(); };
             Get<Button>("SettingsButton").Click += async (s, e) => { if (EditKey()) await ReloadModels(true); };
             Get<Button>("RunButton").Click += async (s, e) => await RunQueue();
             Get<Button>("RecordButton").Click += async (s, e) => await RecordAudio();
+            var inputButton = Get<Button>("RecordingInputButton");
+            var inputMenu = inputButton.ContextMenu;
+            inputMenu.Opened += (s, e) => PopulateRecordingInputs(inputMenu);
+            inputButton.Click += (s, e) =>
+            {
+                inputMenu.PlacementTarget = inputButton;
+                inputMenu.IsOpen = true;
+            };
+            Get<Button>("PauseRecordingButton").Click += async (s, e) => await ToggleRecordingPause();
             Get<Button>("StopRecordingButton").Click += (s, e) => StopRecording();
-            Get<Button>("SaveRecordingButton").Click += (s, e) => SaveRecording();
-            Get<ListBox>("JobsList").AddHandler(Button.ClickEvent, new RoutedEventHandler(TrashClicked), true);
+            Playback<Button>("PlaybackToggle").Click += (s, e) => TogglePlaybackPause();
+            Get<ListBox>("JobsList").AddHandler(Button.ClickEvent, new RoutedEventHandler(JobButtonClicked), true);
             Get<Button>("ErrorButton").Click += (s, e) => ShowDiagnostic(Selected.RawError);
             Get<Button>("StatusError").Click += (s, e) => ShowDiagnostic(statusDiagnostic);
-            Get<Button>("ViewButton").Click += (s, e) => ViewText();
-            Get<Button>("SaveButton").Click += (s, e) => SaveText();
             try { LoadHistory(); }
             catch (Exception error)
             {
@@ -209,7 +288,28 @@ namespace Govori
                 SetFailure(Diagnostic.FileOperation("MIC-LIST", "Не удалось открыть сохранённые записи.", error,
                     "Проверьте доступ к папке %LOCALAPPDATA%\\Govori\\recordings.").Message);
             }
-            RefreshList();
+            foreach (Job job in recordings.Concat(queue).Concat(history))
+                if (!items.Any(item => SameSource(item, job))) items.Add(job);
+            LoadLibrarySettings();
+            foreach (Job job in items.ToArray())
+            {
+                job.AudioRemoved = !job.IsSavedRecording && removedAudio.Contains(AudioKey(job));
+                if (!job.AudioRemoved && !job.CanPlay)
+                {
+                    Job relocated = history.FirstOrDefault(result => SameSource(result, job) && result.CanPlay);
+                    if (relocated != null)
+                    {
+                        job.SourceId = relocated.SourceId;
+                        job.Path = relocated.Path;
+                    }
+                }
+                if (job.FromMicrophone && job.RecordedAt == null) job.RecordedAt = RecordingTimestamp(job.Path);
+                RefreshResult(job);
+                if (job.AudioRemoved && !job.HasTranscript) items.Remove(job);
+            }
+            AssignRecordingNumbers(items);
+            Get<ListBox>("JobsList").ItemsSource = items;
+            Refresh();
             AddFiles(files);
         }
 
@@ -231,12 +331,101 @@ namespace Govori
 
         private T Get<T>(string name) where T : class { return (T)Window.FindName(name); }
         private Job Selected { get { return Get<ListBox>("JobsList").SelectedItem as Job; } }
-        private bool IsQueue { get { return Get<RadioButton>("QueueTab").IsChecked == true; } }
-        private bool IsDone { get { return Get<RadioButton>("DoneTab").IsChecked == true; } }
-        private bool IsRecordings { get { return Get<RadioButton>("RecordingsTab").IsChecked == true; } }
-        private ObservableCollection<Job> VisibleJobs { get { return IsQueue ? queue : IsRecordings ? recordings : history; } }
+        private T Playback<T>(string name) where T : class { return (T)playbackPanel.FindName(name); }
         private bool IsApi { get { return Get<RadioButton>("ApiMode").IsChecked == true; } }
-        private bool HasText(Job job) { return job != null && File.Exists(TextPath(job)); }
+        private static bool SameSource(Job left, Job right)
+        {
+            string key = left.SourceId ?? left.Path;
+            return left == right || left.Id == right.Id || (!String.IsNullOrEmpty(key) &&
+                String.Equals(key, right.SourceId ?? right.Path, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private Job[] TextVersions(Job job)
+        {
+            return job == null ? new Job[0] : history.Where(result => result.NoSpeech != true &&
+                SameSource(result, job) && File.Exists(TextPath(result))).ToArray();
+        }
+
+        private void RefreshResult(Job job)
+        {
+            Job latest = history.FirstOrDefault(result => SameSource(result, job));
+            job.Transcripts = TextVersions(job);
+            if (job.AudioRemoved) job.Label = "Аудио удалено";
+            else if (latest != null) job.Label = latest.NoSpeech == true ? "Речь не распознана." : null;
+            else if (job.IsSavedRecording || !queue.Any(pending => SameSource(pending, job))) job.Label = null;
+        }
+
+        private static string AudioKey(Job job) { return job.SourceId ?? job.Path ?? ""; }
+
+        private void LoadLibrarySettings()
+        {
+            try
+            {
+                if (!File.Exists(librarySettingsPath)) return;
+                var stored = json.Deserialize<LibrarySettings>(File.ReadAllText(librarySettingsPath, Utf8));
+                if (stored == null || stored.Numbers == null || stored.RemovedAudio == null ||
+                    stored.Numbers.Values.Any(number => number < 1 || number == Int32.MaxValue) ||
+                    stored.Numbers.Values.Distinct().Count() != stored.Numbers.Count)
+                    throw new InvalidDataException("Invalid recording-library.json.");
+                foreach (var pair in stored.Numbers) recordingNumbers.Add(pair.Key, pair.Value);
+                removedAudio.UnionWith(stored.RemovedAudio);
+                nextRecordingNumber = recordingNumbers.Values.DefaultIfEmpty(0).Max() + 1;
+            }
+            catch (Exception error)
+            {
+                librarySettingsReadable = false;
+                ReportLibraryFailure(error);
+            }
+        }
+
+        private void WriteLibrarySettings()
+        {
+            if (!librarySettingsReadable) throw new InvalidDataException("recording-library.json could not be loaded.");
+            Store.Write(librarySettingsPath, Utf8.GetBytes(json.Serialize(
+                new LibrarySettings { Numbers = recordingNumbers, RemovedAudio = removedAudio.ToArray() })));
+        }
+
+        private void ReportLibraryFailure(Exception error)
+        {
+            SetFailure(Diagnostic.FileOperation("RECORDING-LIBRARY", "Не удалось сохранить состояние списка записей.", error,
+                "Проверьте доступ к папке %LOCALAPPDATA%\\Govori.").Message);
+        }
+
+        private void AssignRecordingNumbers(IEnumerable<Job> jobs)
+        {
+            bool changed = false;
+            foreach (Job job in jobs.Where(item => item.FromMicrophone && item.RecordedAt.HasValue)
+                .OrderBy(item => item.RecordedAt).ThenBy(item => item.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                string key = AudioKey(job);
+                int number;
+                if (!recordingNumbers.TryGetValue(key, out number))
+                {
+                    number = nextRecordingNumber++;
+                    recordingNumbers.Add(key, number);
+                    changed = true;
+                }
+                job.RecordingNumber = number;
+            }
+            if (!changed) return;
+            try { WriteLibrarySettings(); }
+            catch (Exception error) { ReportLibraryFailure(error); }
+        }
+
+        private void SetAudioRemoved(Job job, bool removed)
+        {
+            string key = AudioKey(job);
+            bool changed = removed ? removedAudio.Add(key) : removedAudio.Remove(key);
+            if (!changed) return;
+            try { WriteLibrarySettings(); }
+            catch
+            {
+                if (removed) removedAudio.Remove(key);
+                else removedAudio.Add(key);
+                throw;
+            }
+        }
+
         private string TextPath(Job job) { return Path.Combine(historyPath, job.Id + ".txt"); }
         private string RecordPath(Job job) { return Path.Combine(historyPath, job.Id + ".json"); }
         private string QueuedJobPath(Job job) { return Path.Combine(queuePath, job.Id + ".json"); }
@@ -255,9 +444,9 @@ namespace Govori
             {
                 UiLanguage.Select(language);
                 UiLanguage.Apply(Window);
-                foreach (Job job in queue.Concat(history).Concat(recordings)) job.LanguageChanged();
+                foreach (Job job in items) job.LanguageChanged();
                 foreach (CloudModel model in models) model.LanguageChanged();
-                RefreshList();
+                Refresh();
                 RefreshGpuButton();
                 SetHero(hero);
                 SetProgressName(progressName);
@@ -340,18 +529,6 @@ namespace Govori
         private void ShowFileFailure(string code, string action, Exception error, string advice, Window owner = null)
         { ShowDiagnostic(Diagnostic.FileOperation(code, action, error, advice).Message, owner); }
 
-        private void RefreshList()
-        {
-            Get<ListBox>("JobsList").ItemsSource = VisibleJobs;
-            Get<StackPanel>("QueueActions").Visibility = IsQueue ? Visibility.Visible : Visibility.Collapsed;
-            Get<StackPanel>("DoneActions").Visibility = IsDone ? Visibility.Visible : Visibility.Collapsed;
-            Get<StackPanel>("RecordingActions").Visibility = IsRecordings ? Visibility.Visible : Visibility.Collapsed;
-            Get<TextBlock>("EmptyTitle").Text = UiLanguage.Text(IsQueue ? "ОЧЕРЕДЬ ПУСТА" : IsRecordings ? "ЗАПИСЕЙ НЕТ" : "ИСТОРИЯ ПУСТА");
-            Get<TextBlock>("EmptyDetail").Text = UiLanguage.Text(IsQueue ? "Добавьте запись, чтобы начать" :
-                IsRecordings ? "Нажмите «Записать звук», чтобы начать" : "Здесь появится готовый текст");
-            Refresh();
-        }
-
         private void RefreshMode()
         {
             Get<ComboBox>("ApiModels").Visibility = IsApi ? Visibility.Visible : Visibility.Collapsed;
@@ -366,18 +543,15 @@ namespace Govori
         {
             bool running = stop != null;
             Job selected = Selected;
-            Get<RadioButton>("QueueTab").Content = UiLanguage.Format("Очередь  {0}", queue.Count);
-            Get<RadioButton>("DoneTab").Content = UiLanguage.Format("Готовые  {0}", history.Count);
-            Get<RadioButton>("RecordingsTab").Content = UiLanguage.Format("Записи  {0}", recordings.Count);
-            Get<StackPanel>("EmptyState").Visibility = VisibleJobs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            Get<TextBlock>("LibraryTitle").Text = UiLanguage.Format("Записи  {0}", items.Count);
+            Get<StackPanel>("EmptyState").Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            Get<TextBlock>("EmptyTitle").Text = UiLanguage.Text("ЗАПИСЕЙ НЕТ");
+            Get<TextBlock>("EmptyDetail").Text = UiLanguage.Text("Добавьте файл или запишите звук");
             Get<ListBox>("JobsList").Tag = !running;
             Get<Button>("ErrorButton").Visibility = selected != null && selected.Error != null ? Visibility.Visible : Visibility.Collapsed;
-            bool text = IsDone && HasText(selected);
-            Get<Button>("ViewButton").IsEnabled = text;
-            Get<Button>("SaveButton").IsEnabled = text;
-            Get<Button>("RunButton").IsEnabled = running ? !stop.IsCancellationRequested :
-                microphone == null && (!IsRecordings || selected != null);
-            Get<Button>("RunButton").Content = UiLanguage.Text(running ? "■  Остановить" : "▶  Распознать");
+            Get<Button>("RunButton").IsEnabled = running ? !stop.IsCancellationRequested : microphone == null && (selected == null || !selected.AudioRemoved);
+            Get<Button>("RunButton").Content = UiLanguage.Text(running ? "■  Остановить" :
+                selected == null && queue.Count > 1 ? "▶  Распознать очередь" : "▶  Распознать");
             Get<Button>("RunButton").Background = running ? Pink : Lime;
             Get<Button>("SettingsButton").IsEnabled = !running && !cloudBusy;
             Get<Button>("GpuSetup").IsEnabled = !running;
@@ -386,8 +560,8 @@ namespace Govori
             Get<ComboBox>("Language").IsEnabled = !running;
             Get<ComboBox>("ApiModels").IsEnabled = !running && !cloudBusy && models.Length > 0;
             Get<ProgressBar>("Progress").Visibility = running ? Visibility.Visible : Visibility.Collapsed;
-            Get<Button>("SaveRecordingButton").IsEnabled = IsRecordings && selected != null && !selected.IsLiveCapture;
             RefreshRecordingPanel();
+            RefreshPlaybackPanel();
         }
 
         private static OpenFileDialog FilePicker()
@@ -435,19 +609,37 @@ namespace Govori
             {
                 if (!File.Exists(path)) { unavailable++; continue; }
                 string full = Path.GetFullPath(path);
-                if (queue.Any(j => String.Equals(j.Path, full, StringComparison.OrdinalIgnoreCase))) continue;
+                Job existing = items.FirstOrDefault(j => String.Equals(j.Path, full, StringComparison.OrdinalIgnoreCase));
+                if (existing != null && !existing.AudioRemoved) continue;
+                if (removedAudio.Contains(existing == null ? full : AudioKey(existing)))
+                {
+                    try { SetAudioRemoved(existing ?? NewJob(full), false); }
+                    catch (Exception error) { ReportLibraryFailure(error); saveFailed = true; continue; }
+                }
+                if (existing != null)
+                {
+                    existing.AudioRemoved = false;
+                    existing.MediaChanged();
+                    RefreshResult(existing);
+                    count++;
+                    continue;
+                }
                 Job job = NewJob(full);
                 job.FromMicrophone = full.StartsWith(recordingsPath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-                if (Enqueue(job)) count++;
+                if (Enqueue(job))
+                {
+                    items.Insert(0, job);
+                    count++;
+                }
                 else saveFailed = true;
             }
-            Get<RadioButton>("QueueTab").IsChecked = true;
+            if (count > 0 && stop == null) Get<ListBox>("JobsList").SelectedItem = null;
             if (stop == null && !saveFailed)
             {
                 if (unavailable > 0)
                     SetFailure(new Diagnostic("AUDIO-ADD", "Часть файлов недоступна. Проверьте, что выбрали аудио или видео и файлы скачаны на компьютер.",
                         "Added: " + count + " · Unavailable: " + unavailable).Message);
-                else if (count == 0) SetStatus("Эти файлы уже в очереди");
+                else if (count == 0) SetStatus("Эти файлы уже есть в списке");
                 else SetStatus("Добавлено файлов: {0}", count);
             }
             Refresh();
@@ -460,7 +652,7 @@ namespace Govori
         {
             try
             {
-                var record = new Job { Id = job.Id, Path = job.Path, Name = job.Name, FromMicrophone = job.FromMicrophone };
+                var record = new Job { Id = job.Id, Path = job.Path, SourceId = job.SourceId, Name = job.Name, FromMicrophone = job.FromMicrophone };
                 Store.Write(QueuedJobPath(job), Utf8.GetBytes(json.Serialize(record)));
                 queue.Add(job);
                 return true;
@@ -609,20 +801,62 @@ namespace Govori
             { ShowDiagnostic(new Diagnostic("APP-BROWSER", "Windows не смогла открыть ссылку. Проверьте браузер по умолчанию или скопируйте адрес.", url + "\n" + Diagnostic.Details(error)).Message); }
         }
 
+        private string DefaultRecordingInputLabel()
+        {
+            string label = UiLanguage.Text("Устройство по умолчанию Windows");
+            return String.IsNullOrEmpty(defaultRecordingInputName) ? label : label + " (" + defaultRecordingInputName + ")";
+        }
+
+        private void PopulateRecordingInputs(ContextMenu menu)
+        {
+            var inputs = MicrophoneRecording.GetInputs(out defaultRecordingInputName);
+            menu.Items.Clear();
+            AddRecordingInput(menu, null, DefaultRecordingInputLabel());
+            menu.Items.Add(new Separator());
+            if (inputs.Count == 0)
+                menu.Items.Add(new MenuItem { Header = UiLanguage.Text("Устройства записи не найдены"), IsEnabled = false });
+            foreach (var group in inputs.GroupBy(input => input.Name, StringComparer.CurrentCultureIgnoreCase))
+            {
+                int index = 0;
+                bool duplicate = group.Count() > 1;
+                foreach (RecordingInput input in group)
+                    AddRecordingInput(menu, input, duplicate ? input.Name + " (" + (++index) + ")" : input.Name);
+            }
+            RefreshRecordingPanel();
+        }
+
+        private void AddRecordingInput(ContextMenu menu, RecordingInput input, string label)
+        {
+            var item = new MenuItem { Header = label, IsCheckable = true,
+                IsChecked = (input == null ? null : input.Endpoint) == (recordingInput == null ? null : recordingInput.Endpoint) };
+            item.Click += (s, e) => { recordingInput = input; RefreshRecordingPanel(); };
+            menu.Items.Add(item);
+        }
+
         private void RefreshRecordingPanel()
         {
             bool recording = microphone != null;
             var startButton = Get<Button>("RecordButton");
-            startButton.Visibility = recording ? Visibility.Hidden : Visibility.Visible;
+            var inputButton = Get<Button>("RecordingInputButton");
+            Get<StackPanel>("RecordControls").Visibility = recording ? Visibility.Hidden : Visibility.Visible;
             startButton.IsEnabled = stop == null && !recording;
+            inputButton.IsEnabled = startButton.IsEnabled;
+            string inputName = recordingInput == null ? DefaultRecordingInputLabel() : recordingInput.Name;
+            string inputHelp = UiLanguage.Format("Устройство записи: {0}", inputName);
+            inputButton.ToolTip = inputHelp;
+            AutomationProperties.SetName(inputButton, inputHelp);
             Get<Grid>("DropBox").Visibility = recording ? Visibility.Collapsed : Visibility.Visible;
             Get<Border>("RecordingPanel").Visibility = recording ? Visibility.Visible : Visibility.Collapsed;
             Get<Grid>("MascotStatusBar").Background = recording ? RecordingPink : Lime;
             var stopButton = Get<Button>("StopRecordingButton");
             stopButton.IsEnabled = recording && !stoppingRecording;
+            var pauseButton = Get<Button>("PauseRecordingButton");
+            pauseButton.IsEnabled = stopButton.IsEnabled && (recordClock.IsRunning || recordingPaused);
+            pauseButton.Content = UiLanguage.Text(recordingPaused ? "▶  Продолжить" : "Ⅱ  Пауза");
             if (!recording) return;
 
-            string state = stoppingRecording ? "Сохраняю WAV…" : recordClock.IsRunning ? "ИДЁТ ЗАПИСЬ" : "Подключаю микрофон…";
+            string state = stoppingRecording ? "Сохраняю WAV…" : recordingPaused ? "ЗАПИСЬ НА ПАУЗЕ" :
+                recordClock.IsRunning ? "ИДЁТ ЗАПИСЬ" : "Подключаю микрофон…";
             Get<TextBlock>("RecordingStatus").Text = UiLanguage.Text(state);
             Get<System.Windows.Shapes.Ellipse>("RecordingDot").Opacity = recordClock.IsRunning ? 1 : .35;
             RefreshRecordingTime();
@@ -631,9 +865,12 @@ namespace Govori
         private void RefreshRecordingTime()
         {
             TimeSpan elapsed = recordClock.Elapsed;
-            Get<TextBlock>("RecordingTime").Text = elapsed.TotalHours >= 1
-                ? (int)elapsed.TotalHours + elapsed.ToString(@"\:mm\:ss")
-                : elapsed.ToString(@"mm\:ss");
+            Get<TextBlock>("RecordingTime").Text = FormatAudioTime(elapsed, elapsed.TotalHours >= 1);
+        }
+
+        private static string FormatAudioTime(TimeSpan time, bool includeHours)
+        {
+            return includeHours ? (int)time.TotalHours + time.ToString(@"\:mm\:ss") : time.ToString(@"mm\:ss");
         }
 
         private async Task RecordAudio()
@@ -645,14 +882,17 @@ namespace Govori
                 return;
             }
 
-            var session = new MicrophoneRecording(recordingsPath, UiLanguage.Text("Запись"));
+            StopRecordingPlayback();
+            var session = new MicrophoneRecording(recordingsPath, "REC", recordingInput);
             microphone = session;
             idleMascot.Pause();
             film.SetRecordingFrame(0);
             var live = new Job { Name = UiLanguage.Text("Новая запись"), Label = "Подключаю микрофон…", FromMicrophone = true, IsLiveCapture = true };
-            recordings.Insert(0, live);
-            Get<RadioButton>("RecordingsTab").IsChecked = true;
-            Get<ListBox>("JobsList").SelectedItem = live;
+            recordingJob = live;
+            items.Insert(0, live);
+            var list = Get<ListBox>("JobsList");
+            list.SelectedItem = live;
+            list.ScrollIntoView(live);
             recordClock.Reset();
             Refresh();
             Get<Button>("StopRecordingButton").Focus();
@@ -661,27 +901,20 @@ namespace Govori
                 SetHero("Подключаю микрофон…");
                 SetStatus("Подключаю микрофон…");
                 if (await session.Started && !stoppingRecording)
-                {
-                    recordClock.Restart();
-                    recordTimer.Start();
-                    if (SystemParameters.ClientAreaAnimation) animation.Start();
-                    RefreshRecordingPanel();
-                    live.Label = "Идёт запись…";
-                    SetHero("ЗАПИСЫВАЮ ЗВУК");
-                    SetStatus("Запись с микрофона. Нажмите «Остановить запись», чтобы сохранить WAV.");
-                }
+                    SetRecordingPaused(false);
                 RecordingResult result = await session.Completion;
                 Job saved = NewRecording(result.Path);
-                recordings[recordings.IndexOf(live)] = saved;
-                Get<RadioButton>("RecordingsTab").IsChecked = true;
+                SetStatus("Запись сохранена: {0}", Path.GetFileName(result.Path));
+                AssignRecordingNumbers(new[] { saved });
+                recordings.Insert(0, saved);
+                items[items.IndexOf(live)] = saved;
                 Get<ListBox>("JobsList").SelectedItem = saved;
                 SetHero("ЗАПИСЬ ГОТОВА");
-                SetStatus("Запись сохранена: {0}", Path.GetFileName(result.Path));
                 if (result.Warning != null) SetFailure(result.Warning.Message);
             }
             catch (Exception error)
             {
-                recordings.Remove(live);
+                items.Remove(live);
                 closeAfterRecording = false;
                 SetHero("ЕСТЬ ОШИБКА");
                 SetFailure((error as Diagnostic ?? Diagnostic.FileOperation("MIC-SAVE", "Не удалось сохранить запись.", error,
@@ -690,16 +923,52 @@ namespace Govori
             finally
             {
                 recordTimer.Stop();
-                animation.Stop();
+                recordingAnimation.Stop();
                 recordClock.Reset();
                 microphone = null;
+                recordingJob = null;
+                recordingPaused = false;
+                changingRecordingPause = false;
                 stoppingRecording = false;
-                bool restoreFocus = Get<Button>("StopRecordingButton").IsKeyboardFocusWithin;
+                bool restoreFocus = Get<Border>("RecordingPanel").IsKeyboardFocusWithin;
                 Refresh();
                 if (restoreFocus) Get<Button>("RecordButton").Focus();
                 if (closeAfterRecording) Window.Close();
                 else ResumeIdle();
             }
+        }
+
+        private async Task ToggleRecordingPause()
+        {
+            var session = microphone;
+            if (session == null || stoppingRecording || changingRecordingPause || (!recordClock.IsRunning && !recordingPaused)) return;
+            changingRecordingPause = true;
+            bool applied = await session.TogglePause();
+            if (microphone != session) return;
+            changingRecordingPause = false;
+            if (applied && !stoppingRecording) SetRecordingPaused(!recordingPaused);
+        }
+
+        private void SetRecordingPaused(bool paused)
+        {
+            recordingPaused = paused;
+            if (paused)
+            {
+                recordClock.Stop();
+                recordTimer.Stop();
+                recordingAnimation.Stop();
+            }
+            else
+            {
+                recordClock.Start();
+                recordTimer.Start();
+                if (SystemParameters.ClientAreaAnimation) recordingAnimation.Start();
+            }
+            recordingJob.Label = paused ? "На паузе" : "Идёт запись…";
+            SetHero(paused ? "ЗАПИСЬ НА ПАУЗЕ" : "ЗАПИСЫВАЮ ЗВУК");
+            SetStatus(paused ? "Продолжите запись или остановите её, чтобы сохранить WAV." :
+                "Запись с микрофона. Нажмите «Остановить запись», чтобы сохранить WAV.");
+            RefreshRecordingPanel();
         }
 
         private void StopRecording()
@@ -708,8 +977,9 @@ namespace Govori
             stoppingRecording = true;
             recordClock.Stop();
             recordTimer.Stop();
-            animation.Stop();
+            recordingAnimation.Stop();
             microphone.Stop();
+            recordingJob.Label = "Сохраняю WAV…";
             RefreshRecordingPanel();
             SetHero("Сохраняю WAV…");
             SetStatus("Сохраняю WAV…");
@@ -719,8 +989,24 @@ namespace Govori
         {
             Job job = NewJob(path);
             job.FromMicrophone = true;
-            job.Label = "WAV · микрофон";
+            job.IsSavedRecording = true;
+            job.RecordedAt = RecordingTimestamp(path);
+            job.Label = null;
             return job;
+        }
+
+        private static DateTime? RecordingTimestamp(string path)
+        {
+            if (String.IsNullOrEmpty(path)) return null;
+            string name = Path.GetFileNameWithoutExtension(path);
+            var compact = System.Text.RegularExpressions.Regex.Match(name, @"^REC (\d{6} \d{6})(?: [0-9a-f]{8})?$");
+            DateTime timestamp;
+            if (compact.Success && DateTime.TryParseExact(compact.Groups[1].Value, "ddMMyy HHmmss", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out timestamp)) return timestamp;
+            var match = System.Text.RegularExpressions.Regex.Match(name, @"(\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}-\d{3})");
+            return match.Success && DateTime.TryParseExact(match.Value, "yyyy-MM-dd HH-mm-ss-fff",
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out timestamp) ? timestamp :
+                File.Exists(path) ? (DateTime?)File.GetLastWriteTime(path) : null;
         }
 
         private void LoadRecordings()
@@ -742,72 +1028,276 @@ namespace Govori
                 .OrderByDescending(File.GetLastWriteTimeUtc)) recordings.Add(NewRecording(file));
         }
 
-        private void SaveRecording()
+        private void ToggleRecordingPlayback(Job job)
         {
-            Job job = Selected;
-            if (!IsRecordings || job == null || job.IsLiveCapture) return;
-            var dialog = new SaveFileDialog { FileName = job.Name, Filter = "WAV|*.wav", AddExtension = true,
-                InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) };
+            if (playingRecording == job)
+            {
+                StopRecordingPlayback();
+                return;
+            }
+            StopRecordingPlayback();
+
             try
             {
-                if (dialog.ShowDialog(Window) != true) return;
-                string target = Path.GetFullPath(dialog.FileName);
-                if (target.StartsWith(recordingsPath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                if (!File.Exists(job.Path)) throw new FileNotFoundException(null, job.Path);
+                var player = new MediaPlayer();
+                recordingPlayer = player;
+                playingRecording = job;
+                job.IsPlaying = true;
+                job.Player = playbackPanel;
+                Get<ListBox>("JobsList").ScrollIntoView(job);
+                player.MediaOpened += (s, e) => { if (recordingPlayer == player) RecordingPlaybackOpened(player); };
+                player.MediaEnded += (s, e) => { if (recordingPlayer == player) RecordingPlaybackEnded(); };
+                player.MediaFailed += (s, e) => { if (recordingPlayer == player) RecordingPlaybackFailed(e.ErrorException); };
+                RefreshPlaybackPanel();
+                player.Open(new Uri(job.Path, UriKind.Absolute));
+                player.Play();
+                if (statusDiagnostic != null && Diagnostic.HasCodePrefix(statusDiagnostic, "MIC-PLAY"))
                 {
-                    ShowDiagnostic(new Diagnostic("MIC-EXPORT-LOCATION", "Выберите папку для экспорта вне внутренней папки записей.").Message);
-                    return;
+                    statusDiagnostic = null;
+                    RefreshFooter();
                 }
-                File.Copy(job.Path, target, true);
-                SetStatus("Запись сохранена: {0}", target);
             }
-            catch (Exception error)
-            {
-                ShowFileFailure("MIC-EXPORT", "Не удалось сохранить WAV.", error, "Выберите другую папку или имя файла.");
-            }
+            catch (Exception error) { RecordingPlaybackFailed(error); }
         }
 
-        private void DeleteRecording(Job job)
+        private void RecordingPlaybackOpened(MediaPlayer player)
         {
-            if (MessageBox.Show(Window, UiLanguage.Format("Удалить запись «{0}» из приложения?", job.Name), UiLanguage.Text("Удалить запись"),
-                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            if (!player.NaturalDuration.HasTimeSpan || player.NaturalDuration.TimeSpan <= TimeSpan.Zero)
+            {
+                RecordingPlaybackFailed(new InvalidDataException("WAV duration is unavailable."));
+                return;
+            }
+            playbackDuration = player.NaturalDuration.TimeSpan;
+            Playback<Slider>("PlaybackTimeline").Maximum = playbackDuration.TotalSeconds;
+            RefreshPlaybackPosition();
+            RefreshPlaybackPanel();
+            playbackTimer.Start();
+        }
+
+        private void RecordingPlaybackEnded()
+        {
+            playingRecording.IsPlaying = false;
+            playbackTimer.Stop();
+            if (!draggingPlaybackTimeline) SetPlaybackPosition(playbackDuration);
+            RefreshPlaybackPanel();
+        }
+
+        private void RefreshPlaybackPanel()
+        {
+            if (playingRecording == null) return;
+            var timeline = Playback<Slider>("PlaybackTimeline");
+            timeline.IsEnabled = playbackDuration > TimeSpan.Zero;
+            var toggle = Playback<Button>("PlaybackToggle");
+            toggle.IsEnabled = timeline.IsEnabled;
+            toggle.Content = playingRecording.IsPlaying ? "Ⅱ" : "▶";
+            string action = UiLanguage.Text(playingRecording.IsPlaying ? "Приостановить воспроизведение" : "Воспроизвести запись");
+            toggle.ToolTip = action;
+            AutomationProperties.SetName(toggle, action);
+            SetPlaybackTimes(TimeSpan.FromSeconds(timeline.Value));
+        }
+
+        private void TogglePlaybackPause()
+        {
+            if (playbackDuration == TimeSpan.Zero) return;
             try
             {
-                File.Delete(job.Path);
+                if (playingRecording.IsPlaying)
+                {
+                    recordingPlayer.Pause();
+                    playingRecording.IsPlaying = false;
+                    playbackTimer.Stop();
+                    RefreshPlaybackPosition();
+                }
+                else
+                {
+                    if (Playback<Slider>("PlaybackTimeline").Value >= playbackDuration.TotalSeconds)
+                    {
+                        recordingPlayer.Position = TimeSpan.Zero;
+                        SetPlaybackPosition(TimeSpan.Zero);
+                    }
+                    recordingPlayer.Play();
+                    playingRecording.IsPlaying = true;
+                    playbackTimer.Start();
+                }
+                RefreshPlaybackPanel();
+            }
+            catch (Exception error) { RecordingPlaybackFailed(error); }
+        }
+
+        private void RefreshPlaybackPosition()
+        {
+            if (playbackDuration > TimeSpan.Zero && !draggingPlaybackTimeline) SetPlaybackPosition(recordingPlayer.Position);
+        }
+
+        private void SetPlaybackPosition(TimeSpan position)
+        {
+            var timeline = Playback<Slider>("PlaybackTimeline");
+            updatingPlaybackTimeline = true;
+            try { timeline.Value = position.TotalSeconds; }
+            finally { updatingPlaybackTimeline = false; }
+            SetPlaybackTimes(TimeSpan.FromSeconds(timeline.Value));
+        }
+
+        private void SetPlaybackTimes(TimeSpan position)
+        {
+            bool longRecording = playbackDuration.TotalHours >= 1;
+            string duration = playbackDuration == TimeSpan.Zero ? "—" : FormatAudioTime(playbackDuration, longRecording);
+            Playback<TextBlock>("PlaybackTimes").Text = FormatAudioTime(position, longRecording) + " / " + duration;
+        }
+
+        private void SeekRecordingPlayback(double seconds)
+        {
+            if (playbackDuration == TimeSpan.Zero) return;
+            try
+            {
+                var position = TimeSpan.FromSeconds(seconds);
+                recordingPlayer.Position = position;
+                SetPlaybackTimes(position);
+            }
+            catch (Exception error) { RecordingPlaybackFailed(error); }
+        }
+
+        private void ShowPlaybackPreview(Slider timeline, Point pointer)
+        {
+            if (!timeline.IsEnabled) return;
+            var track = (Track)timeline.Template.FindName("PART_Track", timeline);
+            if (track == null) return;
+            double seconds = track.ValueFromPoint(timeline.TranslatePoint(pointer, track));
+            if (Double.IsNaN(seconds)) return;
+            Playback<TextBlock>("PlaybackPreviewTime").Text = FormatAudioTime(TimeSpan.FromSeconds(seconds), playbackDuration.TotalHours >= 1);
+            var popup = Playback<Popup>("PlaybackPreview");
+            double width = Playback<Border>("PlaybackPreviewBadge").Width;
+            popup.HorizontalOffset = Math.Max(0, Math.Min(timeline.ActualWidth - width, pointer.X - width / 2));
+            popup.IsOpen = true;
+        }
+
+        private void RecordingPlaybackFailed(Exception error)
+        {
+            StopRecordingPlayback();
+            SetFailure(Diagnostic.FileOperation("MIC-PLAY", "Не удалось воспроизвести запись.", error,
+                "Проверьте, что WAV доступен, и выберите устройство вывода звука в Windows.").Message);
+        }
+
+        private void StopRecordingPlayback()
+        {
+            if (recordingPlayer == null) return;
+            var player = recordingPlayer;
+            var job = playingRecording;
+            recordingPlayer = null;
+            playingRecording = null;
+            playbackDuration = TimeSpan.Zero;
+            draggingPlaybackTimeline = false;
+            playbackTimer.Stop();
+            Playback<Popup>("PlaybackPreview").IsOpen = false;
+            SetPlaybackPosition(TimeSpan.Zero);
+            RefreshPlaybackPanel();
+            job.IsPlaying = false;
+            job.Player = null;
+            player.Close();
+        }
+
+        private bool ConfirmDeletion(Window owner, string title, string name, string detail)
+        {
+            title = UiLanguage.Text(title);
+            var panel = new StackPanel();
+            var header = new Border { Background = Ink, Padding = new Thickness(16, 10, 16, 10),
+                Child = new TextBlock { Text = title, Foreground = Brushes.White, FontSize = 18, FontWeight = FontWeights.Bold } };
+            panel.Children.Add(header);
+            var body = new StackPanel { Margin = new Thickness(16) };
+            panel.Children.Add(body);
+            body.Children.Add(new TextBlock { Text = name, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+            body.Children.Add(new TextBlock { Text = UiLanguage.Text(detail), TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 5, 0, 14) });
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            body.Children.Add(actions);
+
+            var dialog = Dialog(title, 474, Double.NaN, new Border { Child = panel, BorderBrush = Ink, BorderThickness = new Thickness(2) });
+            dialog.Owner = owner;
+            dialog.WindowStyle = WindowStyle.None;
+            dialog.ResizeMode = ResizeMode.NoResize;
+            dialog.SizeToContent = SizeToContent.Height;
+            header.MouseLeftButtonDown += (s, e) => dialog.DragMove();
+            var cancel = DialogButton("Отмена", () => dialog.DialogResult = false);
+            cancel.IsCancel = true;
+            cancel.IsDefault = true;
+            actions.Children.Add(cancel);
+            var remove = DialogButton("Удалить", () => dialog.DialogResult = true, Pink);
+            remove.Margin = new Thickness(0);
+            actions.Children.Add(remove);
+            dialog.Loaded += (s, e) => cancel.Focus();
+            return dialog.ShowDialog() == true;
+        }
+
+        private void DeleteAudio(Job job)
+        {
+            string detail = job.IsSavedRecording ? "Файл WAV будет удалён с диска." : "Аудио будет убрано из списка. Исходный файл останется на диске.";
+            if (!ConfirmDeletion(Window, "Удалить аудио", job.DisplayName, detail)) return;
+            try
+            {
+                if (playingRecording == job) StopRecordingPlayback();
+                SetAudioRemoved(job, true);
+                try { if (job.IsSavedRecording) File.Delete(job.Path); }
+                catch
+                {
+                    SetAudioRemoved(job, false);
+                    throw;
+                }
                 recordings.Remove(job);
+                job.IsSavedRecording = false;
+                job.AudioRemoved = true;
+                job.MediaChanged();
+                RefreshResult(job);
+                if (!job.HasTranscript) items.Remove(job);
                 Refresh();
-                SetStatus("Запись удалена из приложения");
+                RemoveQueuedSource(job);
+                SetStatus("Аудио удалено");
             }
             catch (Exception error)
             {
-                ShowFileFailure("MIC-DELETE", "Не удалось удалить запись.", error, "Проверьте, не открыт ли WAV в другой программе.");
+                ShowFileFailure("MIC-DELETE", "Не удалось удалить аудио.", error, "Проверьте, не открыт ли WAV в другой программе.");
             }
         }
 
-        private void TrashClicked(object sender, RoutedEventArgs e)
+        private void JobButtonClicked(object sender, RoutedEventArgs e)
         {
             var button = e.OriginalSource as Button;
-            Job job = button == null || !Equals(button.Tag, "TrashJob") ? null : button.DataContext as Job;
-            if (job == null || job.IsLiveCapture || stop != null) return;
-            e.Handled = true;
-            if (recordings.Contains(job)) DeleteRecording(job);
-            else if (history.Contains(job)) DeleteHistory(job);
-            else if (queue.Contains(job))
+            Job job = button == null ? null : button.DataContext as Job;
+            if (job == null || job.IsLiveCapture) return;
+            if (Equals(button.Tag, "PlayRecording") && job.CanPlay)
             {
-                try
-                {
-                    File.Delete(QueuedJobPath(job));
-                    queue.Remove(job);
-                    Refresh();
-                    SetStatus("Пункт удалён из очереди");
-                }
-                catch (Exception error)
-                { ShowFileFailure("QUEUE-DELETE", "Не удалось удалить пункт очереди.", error, "Проверьте доступ к папке %LOCALAPPDATA%\\Govori\\queue."); }
+                e.Handled = true;
+                Get<ListBox>("JobsList").SelectedItem = job;
+                ToggleRecordingPlayback(job);
+                return;
+            }
+            if (Equals(button.Tag, "OpenTranscript") || Equals(button.Tag, "DeleteTranscript"))
+            {
+                Job row = items.FirstOrDefault(item => SameSource(item, job));
+                if (row == null) return;
+                e.Handled = true;
+                Get<ListBox>("JobsList").SelectedItem = row;
+                if (Equals(button.Tag, "OpenTranscript")) ViewText(job);
+                else if (stop == null) DeleteTranscript(row, job, Window);
+                return;
+            }
+            if (!Equals(button.Tag, "TrashJob") || stop != null || job.AudioRemoved) return;
+            e.Handled = true;
+            DeleteAudio(job);
+        }
+
+        private void RemoveQueuedSource(Job source)
+        {
+            foreach (Job pending in queue.Where(job => SameSource(job, source)).ToArray())
+            {
+                File.Delete(QueuedJobPath(pending));
+                queue.Remove(pending);
             }
         }
 
         private async Task RunQueue()
         {
-            if (microphone != null || (IsRecordings && Selected == null)) return;
+            if (microphone != null) return;
             if (stop != null)
             {
                 stop.Cancel();
@@ -815,7 +1305,8 @@ namespace Govori
                 Refresh();
                 return;
             }
-            Job previous = IsQueue ? null : Selected;
+            Job previous = Selected;
+            if (previous != null && previous.AudioRemoved) return;
             if (previous == null && queue.Count == 0) PickFiles();
             if (previous == null && queue.Count == 0) return;
             if (IsApi && cloudBusy) { SetStatus("Загружаю модели OpenAI…"); return; }
@@ -849,32 +1340,25 @@ namespace Govori
             }
             if (microphone != null) return;
 
-            Job[] batch;
-            if (previous == null) batch = queue.ToArray();
-            else
-            {
-                string path = SourceFor(previous);
-                if (String.IsNullOrEmpty(path)) return;
-                Job next = NewJob(path);
-                next.FromMicrophone = previous.FromMicrophone;
-                if (!Enqueue(next)) return;
-                batch = new[] { next };
-            }
+            Job[] batch = previous == null ? items.Where(item => !item.AudioRemoved && queue.Any(pending => SameSource(pending, item))).ToArray()
+                : new[] { previous };
             string mode = model == null ? "gpu" : "api";
             string language = Convert.ToString(((ComboBoxItem)Get<ComboBox>("Language").SelectedItem).Tag);
             var progress = Get<ProgressBar>("Progress");
             var failures = new List<Job>();
             Job last = null;
+            bool lastNoSpeech = false;
             stop = new CancellationTokenSource();
-            Get<RadioButton>("QueueTab").IsChecked = true;
             SetHero("РАСПОЗНАЮ РЕЧЬ");
             SetProgressName("Ход распознавания");
             idleMascot.Pause();
             if (SystemParameters.ClientAreaAnimation)
             {
                 ShowFilmFrame(0);
+                UpdateWave(0);
+                transcriptionFrame = 0;
                 motionTime.Restart();
-                animation.Start();
+                UpdateTranscriptionRendering();
             }
             Refresh();
             try
@@ -882,11 +1366,12 @@ namespace Govori
                 foreach (Job job in batch)
                 {
                     if (stop.IsCancellationRequested || closing) break;
-                    if (!queue.Contains(job)) continue;
+                    string source = SourceFor(job);
+                    if (String.IsNullOrEmpty(source)) continue;
                     job.Error = null;
                     job.Label = "Распознаю…";
                     Get<ListBox>("JobsList").SelectedItem = job;
-                    SetStatus("{0}  ·  Подготовка…", job.Name);
+                    SetStatus("{0}  ·  Подготовка…", job.DisplayName);
                     progress.IsIndeterminate = true;
                     progress.Value = 0;
                     decimal seconds = 0;
@@ -894,7 +1379,7 @@ namespace Govori
                     Refresh();
                     try
                     {
-                        string transcript = await runtime.Transcribe(job.Path, mode, language, key, model == null ? null : model.Id, data,
+                        string transcript = await runtime.Transcribe(source, mode, language, key, model == null ? null : model.Id, data,
                             message =>
                             {
                                 switch (Convert.ToString(message["kind"]))
@@ -905,7 +1390,7 @@ namespace Govori
                                         {
                                             gpu = null;
                                             job.Label = "Скачиваю Whisper…";
-                                            SetStatus("{0}  ·  {1}", job.Name, new UiMessage("Скачиваю Whisper {0}…", message["model"]));
+                                            SetStatus("{0}  ·  {1}", job.DisplayName, new UiMessage("Скачиваю Whisper {0}…", message["model"]));
                                         }
                                         else if (activity == "load")
                                             SetStatus("{0}  ·  {1}", job.Name, new UiMessage("Открываю Whisper {0} на GPU…", message["model"]));
@@ -939,17 +1424,33 @@ namespace Govori
                                 }
                             }, stop.Token);
 
-                        job.Model = model == null ? "Whisper " + engineModel + " · GPU" : model.Id;
-                        job.Cost = model == null ? (decimal?)null : seconds * model.PerMinute / 60;
-                        try { SaveResult(job, transcript); }
+                        Job pending = queue.FirstOrDefault(item => SameSource(item, job));
+                        var result = new Job
+                        {
+                            Id = pending == null || history.Any(entry => entry.Id == pending.Id) ? Guid.NewGuid().ToString("N") : pending.Id,
+                            SourceId = job.SourceId ?? job.Path,
+                            Name = job.Name, Path = source, FromMicrophone = job.FromMicrophone,
+                            Model = model == null ? "Whisper " + engineModel + " · GPU" : model.Id,
+                            Cost = model == null ? (decimal?)null : seconds * model.PerMinute / 60
+                        };
+                        try { SaveResult(result, transcript); }
                         catch (Exception error)
                         {
                             throw Diagnostic.FileOperation("HISTORY-WRITE", "Речь распознана, но сохранить результат не удалось.", error,
                                 "Проверьте свободное место и доступ к папке %LOCALAPPDATA%\\Govori\\history перед повторным запуском.");
                         }
-                        queue.Remove(job);
-                        history.Insert(0, job);
+                        history.Insert(0, result);
+                        job.SourceId = result.SourceId;
+                        job.Path = source;
+                        job.Model = result.Model;
+                        job.Cost = result.Cost;
+                        job.MediaChanged();
+                        RefreshResult(job);
+                        try { RemoveQueuedSource(job); }
+                        catch (Exception error)
+                        { SetFailure(Diagnostic.FileOperation("QUEUE-DELETE", "Не удалось удалить пункт очереди.", error, "Проверьте доступ к папке %LOCALAPPDATA%\\Govori\\queue.").Message); }
                         last = job;
+                        lastNoSpeech = result.NoSpeech == true;
                     }
                     catch (OperationCanceledException) { job.Label = "Остановлено"; break; }
                     catch (Exception error)
@@ -968,16 +1469,15 @@ namespace Govori
                 bool cancelled = stop.IsCancellationRequested;
                 stop.Dispose();
                 stop = null;
-                animation.Stop();
                 motionTime.Reset();
-                Animate();
+                UpdateTranscriptionRendering();
+                UpdateWave(null);
                 Clean();
                 if (!closing)
                 {
                     ResumeIdle();
                     if (failures.Count > 0)
                     {
-                        Get<RadioButton>("QueueTab").IsChecked = true;
                         Get<ListBox>("JobsList").SelectedItem = failures[0];
                         SetHero("ЕСТЬ ОШИБКА");
                         SetFailure(failures[0].RawError);
@@ -989,11 +1489,15 @@ namespace Govori
                     }
                     else if (last != null)
                     {
-                        Get<RadioButton>("DoneTab").IsChecked = true;
                         Get<ListBox>("JobsList").SelectedItem = last;
-                        SetHero("ТЕКСТ ГОТОВ");
-                        if (last.Cost.HasValue) SetStatus("{0}  ·  оценка {1}", last.Model, CostLabel(last.Cost.Value));
-                        else SetStatus("Обработка завершена. Текст сохранён в истории.");
+                        SetHero(lastNoSpeech ? "РЕЧЬ НЕ РАСПОЗНАНА" : "ТЕКСТ ГОТОВ");
+                        if (lastNoSpeech)
+                        {
+                            if (last.Cost.HasValue) SetStatus("Речь не распознана. Оценка {0}", CostLabel(last.Cost.Value));
+                            else SetStatus("Речь не распознана.");
+                        }
+                        else if (last.Cost.HasValue) SetStatus("{0}  ·  оценка {1}", last.Model, CostLabel(last.Cost.Value));
+                        else SetStatus("Расшифровка сохранена в записи.");
                     }
                     Refresh();
                 }
@@ -1021,25 +1525,44 @@ namespace Govori
             if (stop != null && MessageBox.Show(Window, UiLanguage.Text("Остановить очередь и закрыть приложение?"), UiLanguage.AppName,
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) { e.Cancel = true; return; }
             closing = true;
+            UpdateTranscriptionRendering();
             idleMascot.Pause();
+            StopRecordingPlayback();
             if (stop != null) stop.Cancel();
         }
 
         private void ResumeIdle()
         {
-            idleMascot.Resume(Window.IsMouseOver ? (Point?)Mouse.GetPosition(film) : null);
+            if (Window.WindowState != WindowState.Minimized)
+                idleMascot.Resume(Window.IsMouseOver ? (Point?)Mouse.GetPosition(film) : null);
         }
 
-        private void Animate()
+        private void UpdateTranscriptionRendering()
         {
-            if (recordClock.IsRunning)
-                film.SetRecordingFrame((int)(recordClock.Elapsed.TotalSeconds * CassetteFilm.Fps));
+            bool active = motionTime.IsRunning && !closing && Window.WindowState != WindowState.Minimized;
+            if (active == renderingTranscription) return;
+            renderingTranscription = active;
+            if (active) CompositionTarget.Rendering += RenderTranscriptionFrame;
+            else CompositionTarget.Rendering -= RenderTranscriptionFrame;
+        }
+
+        private void RenderTranscriptionFrame(object sender, EventArgs e)
+        {
+            if (!film.IsVisible) return;
             int frame = (int)(motionTime.Elapsed.TotalSeconds * CassetteFilm.Fps);
-            if (motionTime.IsRunning) ShowFilmFrame(frame);
+            if (frame == transcriptionFrame) return;
+
+            transcriptionFrame = frame;
+            ShowFilmFrame(frame);
+            UpdateWave(frame);
+        }
+
+        private void UpdateWave(int? frame)
+        {
             for (int index = 0; index < bars.Count; index++)
             {
                 Rectangle bar = bars[index];
-                bar.Height = motionTime.IsRunning ? 4 + (WaveHeights[index] - 3) * Math.Abs(Math.Sin(frame * .61 + index * .75)) : WaveHeights[index];
+                bar.Height = frame.HasValue ? 4 + (WaveHeights[index] - 3) * Math.Abs(Math.Sin(frame.Value * .61 + index * .75)) : WaveHeights[index];
                 Canvas.SetTop(bar, (30 - bar.Height) / 2);
             }
         }
@@ -1180,7 +1703,12 @@ namespace Govori
                     var record = json.Deserialize<Job>(File.ReadAllText(file, Utf8));
                     if (record == null || record.Id != id || String.IsNullOrEmpty(record.Name))
                         throw new InvalidDataException("Invalid history entry · " + Path.GetFileName(file));
-                    SetResultLabel(record);
+                    string text = TextPath(record);
+                    if (!record.NoSpeech.HasValue && File.Exists(text) && new FileInfo(text).Length <= 96)
+                    {
+                        string content = File.ReadAllText(text, Utf8).Trim();
+                        record.NoSpeech = content.Length == 0 || content == "Речь не распознана.";
+                    }
                     history.Add(record);
                 }
                 catch (Exception error)
@@ -1198,10 +1726,12 @@ namespace Govori
 
         private void SaveResult(Job job, string result)
         {
-            var record = new Job { Id = job.Id, Name = job.Name, Path = job.Path, Model = job.Model, Cost = job.Cost,
+            job.NoSpeech = String.IsNullOrWhiteSpace(result);
+            var record = new Job { Id = job.Id, Name = job.Name, Path = job.Path, SourceId = job.SourceId, Model = job.Model, Cost = job.Cost,
+                NoSpeech = job.NoSpeech,
                 FromMicrophone = job.FromMicrophone };
             string path = TextPath(job);
-            Store.Write(path, Utf8.GetBytes(String.IsNullOrWhiteSpace(result) ? "Речь не распознана." + Environment.NewLine : result));
+            if (job.NoSpeech != true) Store.Write(path, Utf8.GetBytes(result));
             try { Store.Write(RecordPath(job), Utf8.GetBytes(json.Serialize(record))); }
             catch
             {
@@ -1210,13 +1740,9 @@ namespace Govori
                 catch (UnauthorizedAccessException) { }
                 throw;
             }
-            SetResultLabel(job);
         }
 
-        private void SetResultLabel(Job job)
-        { job.Label = HasText(job) ? (job.Cost.HasValue ? "API · ≈ " + CostLabel(job.Cost.Value) : "GPU · готово") : "Текст удалён"; }
-
-        private static string CostLabel(decimal value)
+        internal static string CostLabel(decimal value)
         { return value > 0 && value < 0.0001m ? "< $0.0001" : "$" + value.ToString("0.0000", CultureInfo.InvariantCulture); }
 
         private static UiMessage ModelSize(long bytes)
@@ -1266,42 +1792,85 @@ namespace Govori
             }
         }
 
-        private void ViewText()
+        private void ViewText(Job selectedVersion)
         {
-            Job job = Selected;
-            if (!HasText(job)) return;
+            Job row = Selected;
+            Job[] versions = TextVersions(row);
+            if (versions.Length == 0) return;
             try
             {
                 var panel = new DockPanel { Margin = new Thickness(14) };
-                Window dialog = Dialog(job.Name, 790, 570, panel);
+                Window dialog = Dialog(row.DisplayName, 790, 570, panel);
                 var actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 9) };
                 DockPanel.SetDock(actions, Dock.Top);
                 panel.Children.Add(actions);
-                string content = ReadTranscript(job);
+                int index = Math.Max(0, Array.IndexOf(versions, selectedVersion));
+                var output = new TextBox { Text = ReadTranscript(versions[index]), IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = new FontFamily("Consolas"), Padding = new Thickness(10) };
                 actions.Children.Add(DialogButton("Копировать", () =>
-                { try { Clipboard.SetText(content); } catch (System.Runtime.InteropServices.ExternalException) { Warn("Буфер обмена занят. Повторите копирование."); } }, Lime));
-                actions.Children.Add(DialogButton("Сохранить TXT", () => SaveText(dialog)));
-                actions.Children.Add(new TextBlock { Text = job.Model + (job.Cost.HasValue ? " · ≈ " + CostLabel(job.Cost.Value) : ""), VerticalAlignment = VerticalAlignment.Center });
-                panel.Children.Add(new TextBox { Text = content, IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
-                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = new FontFamily("Consolas"), Padding = new Thickness(10) });
+                { try { Clipboard.SetText(output.Text); } catch (System.Runtime.InteropServices.ExternalException) { Warn("Буфер обмена занят. Повторите копирование."); } }, Lime));
+                actions.Children.Add(DialogButton("Сохранить TXT", () => SaveText(dialog, versions[index])));
+                actions.Children.Add(DialogButton("Удалить текст", () =>
+                { if (DeleteTranscript(row, versions[index], dialog)) dialog.Close(); }));
+                var choices = new ComboBox { MaxWidth = 290, VerticalAlignment = VerticalAlignment.Center };
+                for (int i = 0; i < versions.Length; i++)
+                {
+                    Job version = versions[i];
+                    string model = version.Model + (version.Cost.HasValue ? " · ≈ " + CostLabel(version.Cost.Value) : "");
+                    choices.Items.Add(versions.Length > 1 ? (versions.Length - i) + " · " + model : model);
+                }
+                choices.SelectedIndex = index;
+                choices.SelectionChanged += (s, e) =>
+                {
+                    if (choices.SelectedIndex < 0) return;
+                    try { output.Text = ReadTranscript(versions[choices.SelectedIndex]); index = choices.SelectedIndex; }
+                    catch (Exception error) { ShowFileFailure("HISTORY-TEXT-READ", "Не удалось открыть текст задания.", error, "Проверьте, сохранился ли TXT в истории. При необходимости распознайте исходник снова.", dialog); }
+                };
+                actions.Children.Add(choices);
+                panel.Children.Add(output);
                 dialog.ShowDialog();
             }
             catch (Exception error)
             { ShowFileFailure("HISTORY-TEXT-READ", "Не удалось открыть текст задания.", error, "Проверьте, сохранился ли TXT в истории. При необходимости распознайте исходник снова."); }
         }
 
-        private string ReadTranscript(Job job)
+        private bool DeleteTranscript(Job row, Job result, Window owner)
         {
-            string content = File.ReadAllText(TextPath(job), Utf8);
-            return content.TrimEnd('\r', '\n') == "Речь не распознана."
-                ? UiLanguage.Text("Речь не распознана.") + Environment.NewLine : content;
+            if (!ConfirmDeletion(owner, "Удалить текст", row.DisplayName, "Эта расшифровка будет удалена.")) return false;
+            try
+            {
+                bool retainAudioEntry = !row.AudioRemoved && !row.IsSavedRecording &&
+                    !queue.Any(pending => SameSource(pending, row)) &&
+                    history.Count(entry => SameSource(entry, row)) == 1;
+                File.Delete(TextPath(result));
+                if (!retainAudioEntry)
+                {
+                    File.Delete(RecordPath(result));
+                    history.Remove(result);
+                }
+                RefreshResult(row);
+                if (row.AudioRemoved && !row.HasTranscript) items.Remove(row);
+                Refresh();
+                return true;
+            }
+            catch (Exception error)
+            {
+                RefreshResult(row);
+                Refresh();
+                ShowFileFailure("HISTORY-DELETE", "Не удалось удалить текст.", error, "Проверьте доступ к папке %LOCALAPPDATA%\\Govori\\history.", owner);
+                return false;
+            }
         }
 
-        private void SaveText(Window owner = null)
+        private string ReadTranscript(Job job) { return File.ReadAllText(TextPath(job), Utf8); }
+
+        private void SaveText(Window owner = null, Job version = null)
         {
-            Job job = Selected;
-            if (!HasText(job)) return;
-            var dialog = new SaveFileDialog { FileName = Path.GetFileNameWithoutExtension(job.Name) + UiLanguage.Text("_текст.txt"),
+            Job row = Selected;
+            Job job = version ?? TextVersions(row).FirstOrDefault();
+            if (job == null) return;
+            string name = Path.GetFileNameWithoutExtension(row.DisplayName);
+            var dialog = new SaveFileDialog { FileName = name + UiLanguage.Text("_текст.txt"),
                 Filter = UiLanguage.Text("Текст UTF-8") + "|*.txt", AddExtension = true };
             try
             {
@@ -1319,22 +1888,6 @@ namespace Govori
             { ShowFileFailure("TXT-EXPORT", "Не удалось сохранить TXT.", error, "Выберите другую папку или имя файла.", owner); }
         }
 
-        private void DeleteHistory(Job job)
-        {
-            if (MessageBox.Show(Window, UiLanguage.Format("Удалить задание «{0}» и его текст из истории?", job.Name), UiLanguage.Text("Убрать из истории"),
-                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-            try
-            {
-                if (Directory.Exists(queuePath)) File.Delete(QueuedJobPath(job));
-                File.Delete(TextPath(job));
-                SetResultLabel(job);
-                File.Delete(RecordPath(job));
-                history.Remove(job);
-                Refresh();
-                SetStatus("Задание убрано из истории");
-            }
-            catch (Exception error)
-            { ShowFileFailure("HISTORY-DELETE", "Не удалось убрать задание из истории.", error, "Проверьте доступ к папке %LOCALAPPDATA%\\Govori\\history."); }
-        }
+
     }
 }
